@@ -37,12 +37,12 @@ REPO_DIR = Path(__file__).resolve().parent
 # ==== GAME CONFIG (Fallout New Vegas) ====
 GAME_ID = 'Fallout New Vegas'
 GAME_TITLE = 'Fallout: New Vegas'
-BDD_FILE_NAME = 'BDD_FalloutNV_EN-RU.xml.gz'
-BDD_SOURCE = None
+BDD_FILE_NAME = 'BDD_FalloutNV_Eng-Rus.xml.gz'
+BDD_SOURCE = r'D:\Projects\ESP\BDD\BDD_FalloutNV_Eng-Rus.eet'
 
-# Glyph evidence from bdd.sqlite: BDD отсутствует; консервативный набор для cp1251.
-# Paired glyphs are enabled as a family (ё/Ё, «/», dash, curly quotes).
-FORBIDDEN_GLYPHS = set('ёЁ«»—–…“”‘’')
+# Glyph evidence from bdd.sqlite: ё=1, «=4, »=3, —=11, –=0, …=4, “=1, ”=1, ‘=3, ’=4.
+# Every paired glyph family occurs -> nothing is forbidden.
+FORBIDDEN_GLYPHS = set()
 
 # D:\Projects\ESP\DEFGRUPS.txt, section "Fallout New Vegas".
 ENTITY_GROUPS = {
