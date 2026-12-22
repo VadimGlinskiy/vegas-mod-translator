@@ -681,9 +681,9 @@ def cmd_prepare(args):
         (chunks_dir / f'{name}.meta.json').write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding='utf-8')
         manifest['chunks'][name] = {'type': 'entity', 'count': len(items), 'words': sum(len(x['orig'].split()) for x in items)}
 
-    for ci in range(0, len(ent_items), 450):
-        sub = ent_items[ci:ci + 450]
-        write_ent_chunk(f'ent_{ci // 450 + 1:02d}', sub)
+    for ci in range(0, len(ent_items), 900):
+        sub = ent_items[ci:ci + 900]
+        write_ent_chunk(f'ent_{ci // 900 + 1:02d}', sub)
 
     if scpt_items:
         lines = [f"[{x['idx']}] {x['grup']}.{x['champ']} {x['edid']} | {x['comm']}\n  {x['orig']}" for x in scpt_items]
@@ -1168,7 +1168,7 @@ def main():
     p3.add_argument('--work', required=True)
     p3.add_argument('--db', default=str(DEFAULT_DB))
     p3.add_argument('--tm', default=None, help='translation memory sqlite (default: data/tm.sqlite if it exists)')
-    p3.add_argument('--chunk-words', type=int, default=4200)
+    p3.add_argument('--chunk-words', type=int, default=8000)
 
     p4 = sub.add_parser('build-glossary')
     p4.add_argument('--work', required=True)
