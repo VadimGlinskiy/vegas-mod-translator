@@ -9,8 +9,8 @@ Use `D:\Projects\vegas-mod-translator\eet_tool.py` for ALL mechanical steps: XML
 
 ## 1. Non-Negotiable Style & Technical Rules
 
-1. **1C Lore Canon:** verify vanilla names, places, factions, companions, perks and items against `data\bdd.sqlite` via `eet_tool.py lookup <term>` once the New Vegas BDD is indexed. Batch queries in one call. If the BDD is absent, follow Section 5 and do not invent terms.
-2. **Glyph Safety (`cp1251`):** FORBIDDEN: `ё`, `Ё`, `«`, `»`, `—`, `–`, `…`, curly quotes `“”‘’`. Use `е`, `Е`, `"`, `-` (` - ` for a dash), `...`. Zero spaces before `!` or `?`.
+1. **1C Lore Canon:** verify vanilla names, places, factions, companions, perks and items against `data\bdd.sqlite` via `eet_tool.py lookup <term>`. The bundled BDD has 97 802 записи. Real examples: `NCR -> НКР`, `Caesar's Legion -> Легион Цезаря`. Batch queries in one call.
+2. **Glyph Safety (`cp1251`):** the New Vegas BDD really contains `ё`, `«`, `»`, `—`, `…` and curly quotes, so these typographic characters are allowed. `cp1251` is still checked. Zero spaces before `!` or `?`.
 3. **Addressing the Player:** always **«ты»** in `DIAL.FULL`, `INFO.NAM1` and `INFO.RNAM`; «вы» only for genuine plural. Engine messages may use impersonal phrasing.
 4. **Strictly Gender-Neutral Courier:** the player can be any sex. Never write masculine or feminine past-tense verbs or short adjectives about the player in `INFO.NAM1`, `INFO.RNAM`, `DIAL.FULL` or quest text. Shared multi-sex NPC lines stay neutral too.
 5. **Literary Quality:** match each NPC's role, personality and `EmotionType`. Keep poems in meter, localize wordplay, and preserve every book HTML tag and `%s`/`%d` specifier 1-to-1.
@@ -64,14 +64,14 @@ python $TOOL apply "<path_to_mod.xml>" --work "D:\Projects\vegas-mod-translator\
 
 ## 5. BDD for New Vegas
 
-There is no ready New Vegas BDD in this repository yet (`data/.gitkeep` only). Do not invent one. Get a New Vegas English-Russian BDD (ESP-ESM Translator `.eet` or exported `.xml`/`.xml.gz`), put it into `data\`, then:
+`data\BDD_FalloutNV_Eng-Rus.xml.gz` is bundled: 97 802 записи, 7,0 МБ, 54 `GRUP` and 78 `GRUP.CHAMP` pairs. It auto-indexes into `data\bdd.sqlite` on first run. Rebuild it from the bundled XML.GZ or from the source EET4:
 
 ```powershell
-# .eet -> normalized XML.GZ and SQLite index
-python $TOOL index-bdd --bdd "data\BDD_FalloutNV_EN-RU.eet" --dump-xml "data\BDD_FalloutNV_EN-RU.xml.gz"
+# from the bundled XML.GZ
+python $TOOL index-bdd --bdd "data\BDD_FalloutNV_Eng-Rus.xml.gz"
 
-# or an already exported XML / XML.GZ
-python $TOOL index-bdd --bdd "data\BDD_FalloutNV_EN-RU.xml.gz"
+# or from the original EET4 (also writes the XML.GZ)
+python $TOOL index-bdd --bdd "D:\Projects\ESP\BDD\BDD_FalloutNV_Eng-Rus.eet" --dump-xml "data\BDD_FalloutNV_Eng-Rus.xml.gz"
 ```
 
-Until then `prepare` still works, but `lookup` reports that the BDD SQLite is missing. `data\bdd.sqlite` and `data\tm.sqlite` are gitignored.
+`index-bdd` accepts both EET4 header variants (with and without the `GAME` section). `data\bdd.sqlite` and `data\tm.sqlite` are gitignored.

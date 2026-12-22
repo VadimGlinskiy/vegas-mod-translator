@@ -8,25 +8,25 @@
 
 - `eet_tool.py` - инструмент на стандартной библиотеке Python.
 - `SKILL.md` - правила перевода и порядок работы агента.
-- `data/.gitkeep` - заглушка. Готовой базы BDD для New Vegas здесь пока нет.
+- `data/BDD_FalloutNV_Eng-Rus.xml.gz` - база перевода New Vegas: 97 802 записи, 7,0 МБ.
 
 `data/bdd.sqlite` и `data/tm.sqlite` не коммитятся.
 
-## База BDD: куда положить
+## BDD уже в репозитории
 
-Готового файла BDD в репозитории нет, и выдумывать его нельзя. Возьми базу перевода New Vegas (English-Russian) в формате `.eet` от ESP-ESM Translator или уже выгруженный `.xml`/`.xml.gz` и положи в `data/`. Потом собери индекс:
+`data/BDD_FalloutNV_Eng-Rus.xml.gz` лежит в репозитории. При первом запуске он индексируется в `data/bdd.sqlite`. В базе 54 группы и 78 пар `GRUP.CHAMP`. Пересобрать индекс можно из XML.GZ или из исходного EET4:
 
 ```powershell
 cd D:\Projects\vegas-mod-translator
 
-# если у тебя бинарный .eet
-python eet_tool.py index-bdd --bdd "data\BDD_FalloutNV_EN-RU.eet" --dump-xml "data\BDD_FalloutNV_EN-RU.xml.gz"
+# из готового XML.GZ
+python eet_tool.py index-bdd --bdd "data\BDD_FalloutNV_Eng-Rus.xml.gz"
 
-# если уже есть XML или XML.GZ
-python eet_tool.py index-bdd --bdd "data\BDD_FalloutNV_EN-RU.xml.gz"
+# из бинарного .eet (заодно перезапишет XML.GZ)
+python eet_tool.py index-bdd --bdd "D:\Projects\ESP\BDD\BDD_FalloutNV_Eng-Rus.eet" --dump-xml "data\BDD_FalloutNV_Eng-Rus.xml.gz"
 ```
 
-После этого `lookup` и автоподстановка в `prepare` заработают. Без базы инструмент запускается, но `lookup` честно скажет, что `bdd.sqlite` нет.
+`index-bdd` понимает оба варианта заголовка EET4: с секцией `GAME` и без нее.
 
 ## Как работает
 
@@ -36,12 +36,7 @@ python eet_tool.py index-bdd --bdd "data\BDD_FalloutNV_EN-RU.xml.gz"
 
 ## Символы
 
-Без проверенной BDD используется безопасный набор `cp1251`:
-
-- запрещены `ё`, `Ё`, `«`, `»`, `—`, `–`, `…`, фигурные кавычки;
-- пиши `е`, `Е`, `"`, `-`, `...`.
-
-Если позже появится BDD, набор можно уточнить по фактическим данным.
+Проверено по `bdd.sqlite`: официальная база реально использует `ё`, `«`, `»`, `—`, `…` и фигурные кавычки. Поэтому эти символы не запрещены. Обычный `cp1251`-контроль остается: если символ не помещается в кодировку, `audit` покажет ошибку `cp1251`.
 
 ## Группы New Vegas
 
