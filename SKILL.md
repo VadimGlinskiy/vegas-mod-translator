@@ -46,7 +46,7 @@ python $TOOL build-glossary --work "D:\Projects\vegas-mod-translator\work\<ModNa
 python $TOOL slice-all --work "D:\Projects\vegas-mod-translator\work\<ModName>"
 ```
 - Translate `scripts.txt`, `quests.txt` -> `out/quests.json`, `books_*.json`, `dial_*.txt`. For quests and dialogues write a short `PLOT_SUMMARY.md`.
-- Do NOT spawn subagents unless the user explicitly asks. For each chunk use only its `_glossary.md`, `PLOT_SUMMARY.md` when relevant, the chunk itself, optional `_1c_refs.json`, and Section 1 rules.
+- Small/medium mods (`<= ~1,000` entries): translate chunks directly in one session. Large mods (`> ~1,000` entries): use isolated contexts/subagents (verify `out/<chunk>.json` exists on disk after each!) to keep `Cache read` down. Keep player gender neutral on the **first pass**. For each chunk use only its `_glossary.md`, `PLOT_SUMMARY.md` when relevant, the chunk itself, optional `_1c_refs.json`, and Section 1 rules.
 - Output `{ "<idx>": "<Russian>" }` to `out/<name>.json`. For dialogues translate ONLY non-`[CTX]` lines from `chunks/<name>.keys.json`.
 - Keep each chunk lean: **1 read -> 1 JSON write -> 1 check**.
 
