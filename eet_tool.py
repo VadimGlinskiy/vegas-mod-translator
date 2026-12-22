@@ -1055,7 +1055,7 @@ def run_audit(work_dir: Path):
             t.encode('cp1251')
         except UnicodeEncodeError as ex:
             cp_err.append((i, g, c, str(ex)))
-        if (g, c) not in BOOK_TEXT_FIELDS and (' !' in t or ' ?' in t):
+        if c != 'SCTX' and (g, c) not in BOOK_TEXT_FIELDS and (' !' in t or ' ?' in t):
             space_err.append((i, g, c, t[:80]))
         if i in merged and ((g, c) in BOOK_TEXT_FIELDS or TAG_CHECK_ALL):
             ot, tt = _tag_tokens(o), _tag_tokens(t)
