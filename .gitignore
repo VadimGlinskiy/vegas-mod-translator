@@ -1,0 +1,6 @@
+work/
+data/bdd.sqlite
+data/tm.sqlite
+__pycache__/
+*.pyc
+*.tmp
