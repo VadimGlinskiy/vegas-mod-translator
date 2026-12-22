@@ -214,7 +214,7 @@ def _body_string(body: bytes, pos: int):
 
 
 def _iter_eet_entries(path: Path):
-    """Yield (GRUP, CHAMP, EDID, ORIGINAL, TRADUIT) from an EET4 binary database."""
+    """Yield (GRUP, FORMID, EDID, CHAMP, ORIGINAL, TRADUIT) from an EET4 binary database."""
     with open(path, 'rb') as fh:
         if _read_exact(fh, 4) != _EET_MAGIC:
             raise ValueError(f'not an EET4 file: {path}')
@@ -234,8 +234,8 @@ def _iter_eet_entries(path: Path):
             for _ in range(6):
                 value, pos = _body_string(body, pos)
                 vals.append(value)
-            grup, _formid, edid, champ, original, traduit = vals
-            yield grup, champ, edid, original, traduit
+            grup, formid, edid, champ, original, traduit = vals
+            yield grup, formid, edid, champ, original, traduit
 
 
 def _iter_bdd_xml(path: Path):
@@ -245,8 +245,9 @@ def _iter_bdd_xml(path: Path):
             if elem.tag == 'BDD':
                 yield (
                     elem.findtext('GRUP') or '',
-                    elem.findtext('CHAMP') or '',
+                    elem.findtext('ID') or '',
                     elem.findtext('EDID') or '',
+                    elem.findtext('CHAMP') or '',
                     elem.findtext('ORIGINAL') or '',
                     elem.findtext('TRADUIT') or '',
                 )
@@ -272,13 +273,13 @@ def _dump_bdd_xml_gz(src: Path, dst: Path) -> int:
     try:
         with gzip.open(tmp, 'wt', encoding='utf-8', newline='\n', compresslevel=9) as fh:
             fh.write('<?xml version="1.0" standalone="yes"?>\n<DocumentElement>\n')
-            for idx, (grup, champ, edid, original, traduit) in enumerate(_iter_bdd_entries(src), 1):
+            for idx, (grup, formid, edid, champ, original, traduit) in enumerate(_iter_bdd_entries(src), 1):
                 if not original.strip() or not traduit.strip() or original.strip() == traduit.strip():
                     continue
                 total += 1
                 fh.write('  <BDD>\n')
                 for tag, value in (
-                    ('GRUP', grup), ('ID', ''), ('EDID', edid), ('CHAMP', champ),
+                    ('GRUP', grup), ('ID', formid), ('EDID', edid), ('CHAMP', champ),
                     ('ORIGINAL', original), ('TRADUIT', traduit),
                 ):
                     if value:
@@ -318,7 +319,7 @@ def _index_bdd_file(bdd_path: Path, db_path: Path):
 
     batch = []
     total = 0
-    for grup, champ, edid, original, traduit in _iter_bdd_entries(bdd_path):
+    for grup, _formid, edid, champ, original, traduit in _iter_bdd_entries(bdd_path):
         on = norm_text(original)
         if on and traduit.strip() and original.strip() != traduit.strip():
             batch.append((grup, champ, edid, original, on, on.lower(), traduit))
