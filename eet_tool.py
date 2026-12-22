@@ -213,27 +213,41 @@ def _body_string(body: bytes, pos: int):
     return body[pos:pos + n].decode('utf-8'), pos + n
 
 
+def _read_string(fh) -> str:
+    return _read_exact(fh, _read_u32(fh)).decode('utf-8')
+
+
 def _iter_eet_entries(path: Path):
-    """Yield (GRUP, FORMID, EDID, CHAMP, ORIGINAL, TRADUIT) from an EET4 binary database."""
+    """Yield (GRUP, FORMID, EDID, CHAMP, ORIGINAL, TRADUIT) from an EET4 binary database.
+
+    Two layouts exist in the wild: the modern size-prefixed records (with a
+    GAME header) and the legacy sequential records (LINE header, fixed tail).
+    """
     with open(path, 'rb') as fh:
         if _read_exact(fh, 4) != _EET_MAGIC:
             raise ValueError(f'not an EET4 file: {path}')
         _read_u32(fh)  # format version
         _read_u32(fh)  # format sub-version
-        if _read_exact(fh, 4) != b'GAME':
-            raise ValueError('EET4: missing GAME section')
-        _read_u16(fh)  # game id
-        if _read_exact(fh, 4) != b'LINE':
+        marker = _read_exact(fh, 4)
+        legacy = marker != b'GAME'
+        if not legacy:
+            _read_u16(fh)  # game id
+            marker = _read_exact(fh, 4)
+        if marker != b'LINE':
             raise ValueError('EET4: missing LINE section')
         count = _read_u32(fh)
         for i in range(count):
-            size = _read_u32(fh)
-            body = _read_exact(fh, size)
-            pos = 0
-            vals = []
-            for _ in range(6):
-                value, pos = _body_string(body, pos)
-                vals.append(value)
+            if legacy:
+                vals = [_read_string(fh) for _ in range(6)]
+                _read_u32(fh); _read_u32(fh); _read_u16(fh); _read_u32(fh); _read_u32(fh)
+            else:
+                size = _read_u32(fh)
+                body = _read_exact(fh, size)
+                pos = 0
+                vals = []
+                for _ in range(6):
+                    value, pos = _body_string(body, pos)
+                    vals.append(value)
             grup, formid, edid, champ, original, traduit = vals
             yield grup, formid, edid, champ, original, traduit
 
