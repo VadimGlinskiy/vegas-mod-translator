@@ -55,7 +55,7 @@ python $TOOL slice-all --work "D:\Projects\vegas-mod-translator\work\<ModName>"
 python $TOOL apply "<path_to_mod.xml>" --work "D:\Projects\vegas-mod-translator\work\<ModName>"
 ```
 - `apply` audits, backs up, writes byte-preservingly (BOM, CRLF, untouched tags) and sets `<STATUS>50</STATUS>` («На проверке», NEVER `99`). It re-parses the written XML before replacing the file.
-- Fix every blocker: `missing`, `glyph_err`, `cp1251`, `space_err`, `tag_err`, `unreviewed_80`. `vy_err` and `ya_err` are warnings to review manually.
+- Fix every blocker: `missing`, `glyph_err`, `cp1251`, `space_err`, `tag_err`, `unreviewed_80`. `vy_err` and `ya_err` are heuristic warnings — do NOT spawn separate fix-workers for them; spot-fix only real issues in one pass.
 
 ## 4. Session Discipline
 - Chain `build-glossary; slice-all` in one command.

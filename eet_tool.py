@@ -90,7 +90,7 @@ INTERNAL_EMPTY_DIALS = {
     'Assault', 'BarterBuyItem', 'BarterFail', 'BarterSellItem',
 }
 TAG_PAT = re.compile(r'<[^>]+>')
-TAG_TOKEN = re.compile(r'<[^<>]+>|\[[^\[\]]+\]|%[A-Za-z0-9_.]+%|(?<!\d)%[0-9.]*[a-zA-Z]')
+TAG_TOKEN = re.compile(r'<[^<>]+>|(?i:\[pagebreak\])|%[A-Za-z0-9_.]+%|(?<!\d)%[0-9.]*[a-zA-Z]')
 _XML_BAD = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 _EET_MAGIC = b'EET_'
 
@@ -1067,7 +1067,8 @@ def run_audit(work_dir: Path):
         if i in merged and g in ('DIAL', 'INFO') and vy_pat.search(t):
             vy_err.append((i, g, t[:100]))
         if i in merged and g in ('INFO', 'QUST', 'DIAL'):
-            for kind, hit in _gender_issues(t, g, e.findtext('COMMENTAIRE') or ''):
+            eff_g = 'DIAL' if (g == 'INFO' and c == 'RNAM') else g
+            for kind, hit in _gender_issues(t, eff_g, e.findtext('COMMENTAIRE') or ''):
                 ya_err.append((i, g, c, kind, hit))
 
     print(f'=== AUDIT REPORT ({len(merged)} merged / {len(esps)} total ESP) ===')
