@@ -32,6 +32,7 @@ $TOOL = "D:\Projects\vegas-mod-translator\eet_tool.py"
 python $TOOL prepare "<path_to_mod.xml>" --work "D:\Projects\vegas-mod-translator\work\<ModName>"
 ```
 - If XML is truncated or malformed, stop and ask the user to re-export from ESP-ESM Translator.
+- **Resuming:** progress persists in `work\<ModName>\out\*.json`. If `prepare` marks chunks `[DONE]`, skip them and translate only `[TODO]` chunks.
 - Check `work\<ModName>\status_issues.json` (all `STATUS=80` plus broken `98/99`). Save reviewed fixes to `out\status_fixes.json`. Never auto-promote `98` to `99`.
 
 ### Step B - Translate Entities First, Lock Glossary

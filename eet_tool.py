@@ -786,8 +786,15 @@ def cmd_prepare(args):
         print(f'  TM skipped for gendered INFO text: {tm_skipped}')
     if book_refs:
         print(f'  Vanilla BDD book refs (see chunks/books_*_1c_refs.json): {len(book_refs)}')
+    done_chunks = 0
     for k, v in manifest['chunks'].items():
-        print(f"  chunk {k:12}: {v['count']:4} entries ({v['words']:,} words)")
+        done = (out_dir / f'{k}.json').exists() and (out_dir / f'{k}.json').stat().st_size > 2
+        if done:
+            done_chunks += 1
+        mark = '[DONE]' if done else '[TODO]'
+        print(f"  chunk {k:12}: {v['count']:4} entries ({v['words']:,} words) {mark}")
+    if done_chunks:
+        print(f"  Resume: {done_chunks}/{len(manifest['chunks'])} chunks done, {len(manifest['chunks']) - done_chunks} remaining")
 
 
 # ============================================================================
