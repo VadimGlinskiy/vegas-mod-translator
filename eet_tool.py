@@ -1049,8 +1049,11 @@ def _tm_unsafe(text: str) -> bool:
     return bool(_gender_issues(text, 'INFO', '') or _gender_issues(text, 'QUST', ''))
 
 
+_TAG_QUOTES = str.maketrans('“”‘’', '""\'\'')
+
+
 def _tag_tokens(text: str) -> Counter:
-    return Counter(TAG_TOKEN.findall(text or ''))
+    return Counter(tok.translate(_TAG_QUOTES) for tok in TAG_TOKEN.findall(text or ''))
 
 
 def run_audit(work_dir: Path):
