@@ -174,6 +174,9 @@ def _compact_meta(comm: str, header_quest: str = '') -> str:
     q = _short_quest((d.get('Quest') or [''])[0])
     if q and q != _short_quest(header_quest):
         bits.append('Q:' + q)
+    nam2 = (d.get('Comment (NAM2)') or [''])[0].strip()
+    if nam2:
+        bits.append(nam2[:80])
     return ' | '.join(bits)
 
 
