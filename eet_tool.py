@@ -690,22 +690,41 @@ def cmd_prepare(args):
         write_ent_chunk(f'ent_{ci // 900 + 1:02d}', sub)
 
     if scpt_items:
-        lines = [f"[{x['idx']}] {x['grup']}.{x['champ']} {x['edid']} | {x['comm']}\n  {x['orig']}" for x in scpt_items]
-        (chunks_dir / 'scripts.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        (chunks_dir / 'scripts.meta.json').write_text(json.dumps(scpt_items, ensure_ascii=False, indent=2), encoding='utf-8')
-        manifest['chunks']['scripts'] = {'type': 'script', 'count': len(scpt_items), 'words': sum(len(x['orig'].split()) for x in scpt_items)}
+        s_batches, cur_s, cur_sw = [], [], 0
+        for x in scpt_items:
+            w = len(x['orig'].split())
+            if cur_s and (cur_sw + w > args.chunk_words or len(cur_s) >= 600):
+                s_batches.append((cur_sw, cur_s)); cur_s, cur_sw = [], 0
+            cur_s.append(x); cur_sw += w
+        if cur_s:
+            s_batches.append((cur_sw, cur_s))
+        for si, (sw, batch) in enumerate(s_batches, 1):
+            name = 'scripts' if len(s_batches) == 1 else f'scripts_{si:02d}'
+            lines = [f"[{x['idx']}] {x['grup']}.{x['champ']} {x['edid']} | {x['comm']}\n  {x['orig']}" for x in batch]
+            (chunks_dir / f'{name}.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            (chunks_dir / f'{name}.meta.json').write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding='utf-8')
+            manifest['chunks'][name] = {'type': 'script', 'count': len(batch), 'words': sw}
 
     if qcnam_items:
-        lines = []
-        cur_q = None
+        q_batches, cur_qb, cur_qw = [], [], 0
         for x in qcnam_items:
-            if x['edid'] != cur_q:
-                cur_q = x['edid']
-                lines.append(f"\n=== QUEST {cur_q}: {x['quest_title']} ===")
-            lines.append(f"[{x['idx']}] ({x['comm']}) {x['orig']}")
-        (chunks_dir / 'quests.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        (chunks_dir / 'quests.meta.json').write_text(json.dumps(qcnam_items, ensure_ascii=False, indent=2), encoding='utf-8')
-        manifest['chunks']['quests'] = {'type': 'quest', 'count': len(qcnam_items), 'words': sum(len(x['orig'].split()) for x in qcnam_items)}
+            w = len(x['orig'].split())
+            if cur_qb and (cur_qw + w > args.chunk_words or len(cur_qb) >= 450) and x['edid'] != cur_qb[-1]['edid']:
+                q_batches.append((cur_qw, cur_qb)); cur_qb, cur_qw = [], 0
+            cur_qb.append(x); cur_qw += w
+        if cur_qb:
+            q_batches.append((cur_qw, cur_qb))
+        for qi, (qw, batch) in enumerate(q_batches, 1):
+            name = 'quests' if len(q_batches) == 1 else f'quests_{qi:02d}'
+            lines, cur_q = [], None
+            for x in batch:
+                if x['edid'] != cur_q:
+                    cur_q = x['edid']
+                    lines.append(f"\n=== QUEST {cur_q}: {x['quest_title']} ===")
+                lines.append(f"[{x['idx']}] ({x['comm']}) {x['orig']}")
+            (chunks_dir / f'{name}.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+            (chunks_dir / f'{name}.meta.json').write_text(json.dumps(batch, ensure_ascii=False, indent=2), encoding='utf-8')
+            manifest['chunks'][name] = {'type': 'quest', 'count': len(batch), 'words': qw}
 
     book_refs = {}
     if book_items:
