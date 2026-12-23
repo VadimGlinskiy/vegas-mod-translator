@@ -61,9 +61,7 @@ INFO_TEXT_FIELDS = {
     ('INFO', 'FULL'), ('INFO', 'NAM1'), ('INFO', 'RNAM'),
 }
 
-SCRIPT_FIELDS = {
-    ('PERK', 'SCTX'), ('QUST', 'SCTX'), ('REFR', 'SCTX'), ('SCPT', 'SCTX'), ('TERM', 'SCTX'),
-}
+SCRIPT_FIELDS = set()
 
 BOOK_TEXT_FIELDS = {
     ('BOOK', 'DESC'), ('MESG', 'DESC'), ('MESG', 'ITXT'), ('NOTE', 'TNAM'), ('PERK', 'DESC'),
@@ -74,7 +72,10 @@ QUEST_TEXT_FIELDS = {
     ('QUST', 'CNAM'), ('QUST', 'NNAM'),
 }
 
-SKIP_FIELDS = {('INFO', 'SCTX')}
+SKIP_FIELDS = {
+    ('INFO', 'SCTX'), ('PERK', 'SCTX'), ('QUST', 'SCTX'),
+    ('REFR', 'SCTX'), ('SCPT', 'SCTX'), ('TERM', 'SCTX'),
+}
 BOOK_PROSE_CHAMP = 'DESC'
 BOOK_TITLE_CHAMP = 'FULL'
 QUEST_TITLE_CHAMP = 'FULL'
