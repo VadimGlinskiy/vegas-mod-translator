@@ -1096,6 +1096,35 @@ def cmd_audit(args):
     run_audit(Path(args.work))
 
 
+def cmd_extract_pronouns(args):
+    work_dir = Path(args.work)
+    backup = work_dir / 'orig_backup.xml'
+    if not backup.exists():
+        sys.exit(f'Backup not found: {backup}. Run `prepare` first.')
+    esps = ET.parse(backup).getroot().findall('ESP')
+    pat = (
+        re.compile(r'\b(вы|вас|вам|вами|ваш\w*)\b', re.I)
+        if args.mode == 'vy'
+        else re.compile(r'\b(ты|тебя|тебе|тобой|тобою|тво\w*)\b', re.I)
+    )
+    lines = []
+    for i, e in enumerate(esps):
+        g, c, s = e.findtext('GRUP') or '', e.findtext('CHAMP') or '', e.findtext('STATUS') or ''
+        if g not in ('DIAL', 'INFO') or c == 'SCTX' or s in ('0', '-1', ''):
+            continue
+        t = (e.findtext('TRADUIT') or '').strip()
+        if not t or not pat.search(t):
+            continue
+        o = norm_text(e.findtext('ORIGINAL') or '')
+        meta = _compact_meta(strip_noisy_comm(e.findtext('COMMENTAIRE') or ''))
+        head = f'[{i}] {g}.{c} ({meta})' if meta else f'[{i}] {g}.{c}'
+        lines.append(f'{head}: {norm_text(t)}  ||  ORIG: {o}')
+    out_path = work_dir / 'chunks' / 'pronouns.txt'
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text('\n'.join(lines) + ('\n' if lines else ''), encoding='utf-8')
+    print(f'Extracted {len(lines)} existing {args.mode!r} dialogue lines -> {out_path}')
+
+
 def cmd_apply(args):
     work_dir = Path(args.work)
     mod_path = Path(args.mod_xml)
@@ -1192,6 +1221,10 @@ def main():
     p8.add_argument('--db', default=str(REPO_DIR / 'data' / 'tm.sqlite'))
     p8.add_argument('--min-status', type=int, default=50)
 
+    p9 = sub.add_parser('extract-pronouns')
+    p9.add_argument('--work', required=True)
+    p9.add_argument('--mode', choices=['vy', 'ty'], default='vy', help='extract existing translated dialogues containing vy or ty')
+
     p6 = sub.add_parser('audit')
     p6.add_argument('mod_xml')
     p6.add_argument('--work', required=True)
@@ -1211,6 +1244,7 @@ def main():
         'slice-glossary': cmd_slice_glossary,
         'slice-all': cmd_slice_all,
         'tm-import': cmd_tm_import,
+        'extract-pronouns': cmd_extract_pronouns,
         'audit': cmd_audit,
         'apply': cmd_apply,
     }[args.cmd](args)

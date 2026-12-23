@@ -71,6 +71,7 @@ python eet_tool.py build-glossary --work "work\MyMod"
 python eet_tool.py slice-glossary --work "work\MyMod" --chunk dial_01
 python eet_tool.py slice-all --work "work\MyMod"
 python eet_tool.py tm-import "D:\Projects\ESP\FinishedMod.xml"
+python eet_tool.py extract-pronouns --work "work\MyMod" --mode vy  # выгрузить старые диалоги с "вы" (или --mode ty) в chunks\pronouns.txt
 python eet_tool.py audit "D:\Projects\ESP\MyMod.xml" --work "work\MyMod"
 python eet_tool.py apply "D:\Projects\ESP\MyMod.xml" --work "work\MyMod"
 ```
