@@ -121,7 +121,7 @@ A/B-тест в двух отдельных пустых сессиях на **`
 - [TES III: Morrowind](https://github.com/VadimGlinskiy/morrowind-mod-translator)
 - [TES IV: Oblivion](https://github.com/VadimGlinskiy/oblivion-mod-translator)
 - [TES V: Skyrim](https://github.com/VadimGlinskiy/skyrim-mod-translator)
-- [Fallout 3](https://github.com/VadimGlinskiy/follaut3-mod-translator)
+- [Fallout 3](https://github.com/VadimGlinskiy/fallout3-mod-translator)
 - **Fallout: New Vegas** (этот репозиторий)
 - [Fallout 4](https://github.com/VadimGlinskiy/fallout4-mod-translator)
 
