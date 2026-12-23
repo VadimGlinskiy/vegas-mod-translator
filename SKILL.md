@@ -5,7 +5,7 @@ description: "Translate Fallout: New Vegas mod XML files (ESP-ESM Translator) fr
 
 # Fallout: New Vegas Mod Translation (1C Canon + `eet_tool.py`)
 
-Use `D:\Projects\vegas-mod-translator\eet_tool.py` for ALL mechanical steps: XML validation, BDD matching, deduplication, compact chunking, micro-glossary slicing, QA auditing and byte-preserving XML writing. Spend LLM tokens ONLY on literary translation.
+Use `$REPO\eet_tool.py` for ALL mechanical steps: XML validation, BDD matching, deduplication, compact chunking, micro-glossary slicing, QA auditing and byte-preserving XML writing. Spend LLM tokens ONLY on literary translation.
 
 ## 1. Non-Negotiable Style & Technical Rules
 
@@ -24,12 +24,12 @@ Use `D:\Projects\vegas-mod-translator\eet_tool.py` for ALL mechanical steps: XML
 ## 3. Standard Pipeline
 
 ```powershell
-$TOOL = "D:\Projects\vegas-mod-translator\eet_tool.py"
+$TOOL = "$REPO\eet_tool.py"
 ```
 
 ### Step A - Prepare & Validate
 ```powershell
-python $TOOL prepare "<path_to_mod.xml>" --work "D:\Projects\vegas-mod-translator\work\<ModName>"
+python $TOOL prepare "<path_to_mod.xml>" --work "$REPO\work\<ModName>"
 ```
 - If XML is truncated or malformed, stop and ask the user to re-export from ESP-ESM Translator.
 - **Resuming:** progress persists in `work\<ModName>\out\*.json`. If `prepare` marks chunks `[DONE]`, skip them and translate only `[TODO]` chunks.
@@ -39,12 +39,12 @@ python $TOOL prepare "<path_to_mod.xml>" --work "D:\Projects\vegas-mod-translato
 - Translate `chunks/ent_*.txt` -> `out/ent_*.json` as `{ "<idx>": "<Russian>" }`.
 - Then:
 ```powershell
-python $TOOL build-glossary --work "D:\Projects\vegas-mod-translator\work\<ModName>"
+python $TOOL build-glossary --work "$REPO\work\<ModName>"
 ```
 
 ### Step C - Translate Scripts, Quests, Books and Dialogues
 ```powershell
-python $TOOL slice-all --work "D:\Projects\vegas-mod-translator\work\<ModName>"
+python $TOOL slice-all --work "$REPO\work\<ModName>"
 ```
 - Translate `scripts.txt`, `quests.txt` -> `out/quests.json`, `books_*.json`, `dial_*.txt`. For quests and dialogues write a short `PLOT_SUMMARY.md`.
 - Small/medium mods (`<= ~1,000` entries): translate chunks directly in one session. Large mods (`> ~1,000` entries): use isolated contexts/subagents (verify `out/<chunk>.json` exists on disk after each!) to keep `Cache read` down. Keep player gender neutral on the **first pass**. For each chunk use only its `_glossary.md`, `PLOT_SUMMARY.md` when relevant, the chunk itself, optional `_1c_refs.json`, and Section 1 rules.
@@ -53,7 +53,7 @@ python $TOOL slice-all --work "D:\Projects\vegas-mod-translator\work\<ModName>"
 
 ### Step D - Audit & Write
 ```powershell
-python $TOOL apply "<path_to_mod.xml>" --work "D:\Projects\vegas-mod-translator\work\<ModName>"
+python $TOOL apply "<path_to_mod.xml>" --work "$REPO\work\<ModName>"
 ```
 - `apply` audits, backs up, writes byte-preservingly (BOM, CRLF, untouched tags) and sets `<STATUS>50</STATUS>` («На проверке», NEVER `99`). It re-parses the written XML before replacing the file.
 - Fix every blocker: `missing`, `glyph_err`, `cp1251`, `space_err`, `tag_err`, `unreviewed_80`. `vy_err` and `ya_err` are heuristic warnings — do NOT spawn separate fix-workers for them; spot-fix only real issues in one pass.
