@@ -760,6 +760,49 @@ def _translation_plan_summary(plan: dict) -> dict:
     }
 
 
+_ONLY_KIND_ALIASES = {
+    'entity': 'entity', 'entities': 'entity', 'ent': 'entity',
+    'script': 'script', 'scripts': 'script',
+    'quest': 'quest', 'quests': 'quest',
+    'book': 'book', 'books': 'book',
+    'dialogue': 'dialogue', 'dialogues': 'dialogue', 'dial': 'dialogue',
+}
+
+
+def _parse_only_kinds(raw: str | None) -> set[str] | None:
+    if not raw or not str(raw).strip():
+        return None
+    out: set[str] = set()
+    bad: list[str] = []
+    for part in str(raw).split(','):
+        token = part.strip().lower()
+        if not token:
+            continue
+        mapped = _ONLY_KIND_ALIASES.get(token)
+        if mapped is None:
+            bad.append(token)
+        else:
+            out.add(mapped)
+    if bad:
+        _modern_fail(2, f'ARGUMENT ERROR: unknown --only kind(s): {", ".join(bad)}. Allowed: entity, script, quest, book, dialogue')
+    return out or None
+
+
+def _kind_for_esp(e) -> str:
+    g, c = e.findtext('GRUP') or '', e.findtext('CHAMP') or ''
+    if (g, c) in SCRIPT_FIELDS:
+        return 'script'
+    if (g, c) in BOOK_TEXT_FIELDS:
+        return 'book'
+    if (g, c) in QUEST_TEXT_FIELDS:
+        return 'quest'
+    if (g, c) in DIAL_TEXT_FIELDS or (g, c) in INFO_TEXT_FIELDS:
+        return 'dialogue'
+    if g in ENTITY_GROUPS or (g in ('BOOK', 'QUST') and c == 'FULL'):
+        return 'entity'
+    return 'other'
+
+
 def cmd_prepare(args):
     mod_path = Path(args.mod_xml)
     work_dir = Path(args.work)
@@ -1046,6 +1089,41 @@ def cmd_prepare(args):
         (chunks_dir / f'{name}.keys.json').write_text(json.dumps(tr_idxs), encoding='utf-8')
         manifest['chunks'][name] = {'type': 'dialogue', 'count': len(tr_idxs), 'words': dw}
 
+    only_kinds = _parse_only_kinds(getattr(args, 'only', None))
+    if only_kinds is not None:
+        manifest['only_kinds'] = sorted(only_kinds)
+        kept_chunks = {}
+        for cname, cinfo in manifest['chunks'].items():
+            ctype = cinfo['type']
+            if ctype in only_kinds or (ctype == 'script_message' and 'script' in only_kinds):
+                kept_chunks[cname] = cinfo
+            else:
+                for suffix in ('.txt', '.json', '.meta.json', '.keys.json', '_1c_refs.json'):
+                    p = chunks_dir / f'{cname}{suffix}'
+                    if p.exists():
+                        p.unlink()
+        manifest['chunks'] = kept_chunks
+        bdd_auto = {k: v for k, v in bdd_auto.items() if _kind_for_esp(esps[int(k)]) in only_kinds}
+        tm_auto = {k: v for k, v in tm_auto.items() if _kind_for_esp(esps[int(k)]) in only_kinds}
+        dups_map = {
+            k: v for k, v in dups_map.items()
+            if _kind_for_esp(esps[int(k)]) in only_kinds and _kind_for_esp(esps[int(v)]) in only_kinds
+        }
+        status_issues = [row for row in status_issues if _kind_for_esp(esps[int(row['idx'])]) in only_kinds]
+        (out_dir / '_bdd_auto.json').write_text(json.dumps(bdd_auto, ensure_ascii=False, indent=2), encoding='utf-8')
+        (out_dir / '_tm_auto.json').write_text(json.dumps(tm_auto, ensure_ascii=False, indent=2), encoding='utf-8')
+        (work_dir / 'dups.json').write_text(json.dumps(dups_map, ensure_ascii=False, indent=2), encoding='utf-8')
+        (work_dir / 'status_issues.json').write_text(json.dumps(status_issues, ensure_ascii=False, indent=2), encoding='utf-8')
+        plan['bdd_auto'] = {k: v for k, v in plan['bdd_auto'].items() if k in bdd_auto}
+        plan['tm_auto'] = {k: v for k, v in plan['tm_auto'].items() if k in tm_auto}
+        plan['uncovered_fields'] = [f for f in plan['uncovered_fields'] if _kind_for_esp(esps[int(f['idx'])]) in only_kinds]
+        tp = manifest['translation_plan']
+        tp['required_indices'] = sorted(
+            int(idx) for idx in tp.get('required_indices', [])
+            if _kind_for_esp(esps[int(idx)]) in only_kinds
+        )
+        tp['uncovered_fields'] = plan['uncovered_fields']
+
     output_registry = {
         'schema_version': 1,
         'project': {
@@ -1098,6 +1176,8 @@ def cmd_prepare(args):
     }
     (work_dir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     print(f'Prepared {mod_path.name} -> {work_dir}')
+    if only_kinds is not None:
+        print(f"  Scope (--only): {', '.join(sorted(only_kinds))}")
     print(f"  Total ESP: {len(esps)} | Auto-BDD: {len(bdd_auto)} | Auto-TM: {len(tm_auto)} | Deduped: {len(dups_map)} | Status80/98 issues: {len(status_issues)}")
     if plan['uncovered_fields']:
         print(f"  Unsupported translation fields: {len(plan['uncovered_fields'])} (must be translated or assembly is blocked)")
@@ -2775,6 +2855,17 @@ def run_audit(work_dir: Path):
             'details': details or {},
         })
 
+    manifest_scope = None
+    manifest_file = work_dir / 'manifest.json'
+    if manifest_file.is_file():
+        try:
+            mdata = json.loads(manifest_file.read_text(encoding='utf-8'))
+            if isinstance(mdata, dict) and mdata.get('only_kinds'):
+                req_list = (mdata.get('translation_plan') or {}).get('required_indices') or []
+                manifest_scope = {int(x) for x in req_list} | set(merged.keys())
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            manifest_scope = None
+
     for i, e in enumerate(esps):
         g, c, s = e.findtext('GRUP') or '', e.findtext('CHAMP') or '', e.findtext('STATUS') or ''
         ed = e.findtext('EDID') or ''
@@ -2782,6 +2873,9 @@ def run_audit(work_dir: Path):
         t = merged.get(i, e.findtext('TRADUIT') or '')
 
         if s == '-1' or g == 'TES4' or (g, c) in SKIP_FIELDS:
+            continue
+
+        if manifest_scope is not None and i not in manifest_scope:
             continue
 
         if s == '80' and i not in merged:
@@ -3487,6 +3581,7 @@ def main():
     p3.add_argument('--db', default=str(DEFAULT_DB))
     p3.add_argument('--tm', default=None, help='translation memory sqlite (default: data/tm.sqlite if it exists)')
     p3.add_argument('--chunk-words', type=int, default=8000)
+    p3.add_argument('--only', default=None, help='translate only selected categories: comma-separated entity,script,quest,book,dialogue')
 
     estimate = sub.add_parser('estimate', help='estimate plan and model volume without contacting a model')
     estimate.add_argument('mod_xml')

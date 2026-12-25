@@ -10,7 +10,7 @@ Use `eet_tool.py` from the repository directory (`$TOOL = "D:\Projects\vegas-mod
 ## 0. Streamlined Loop (Default `agent` Mode)
 
 ```powershell
-# 1. Prepare once (for a new/empty --work folder)
+# 1. Prepare once (for a new/empty --work folder; optional --only entity,quest,... for partial-category translation)
 python $TOOL prepare "<mod.xml>" --work "<work>"
 
 # 2. Get first task (whole-scene packing persists in project state; --inline auto embeds JSON when <= 8 KiB)

@@ -294,5 +294,44 @@ class Opt04CompactAndNewVegasGlyphTests(unittest.TestCase):
             self.assertEqual(pl2["default_meta"], {"grup": "INFO", "champ": "NAM1"})
 
 
+
+    def test_prepare_only_entity_skips_dialogue_and_applies_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod_path = root / "only_ent.xml"
+            work = root / "work"
+            out_xml = root / "only_ent_ru.xml"
+            mod_path.write_text(
+                make_xml([
+                    {"grup": "WEAP", "champ": "FULL", "edid": "W1", "orig": "Arcane Frostblade of Zylor"},
+                    {"grup": "DIAL", "champ": "FULL", "edid": "T1", "orig": "Greeting", "status": "50", "trad": "Приветствие"},
+                    {"grup": "INFO", "champ": "NAM1", "edid": "T1", "orig": "Leave me alone.", "comm": "NPC : Guard | Sex : Male"},
+                ]),
+                encoding="utf-8-sig",
+            )
+            prep = run_cli("prepare", str(mod_path), "--work", str(work), "--only", "entity")
+            self.assertEqual(prep.returncode, 0, prep.stderr)
+            self.assertIn("Scope (--only): entity", prep.stdout)
+
+            nt1 = json.loads(run_cli("next-task", "--work", str(work), "--inline", "auto").stdout)
+            self.assertEqual(nt1["kind"], "entity")
+            self.assertEqual(nt1["target_count"], 1)
+
+            ans1 = root / "ans1.json"
+            ans1.write_text(json.dumps({"task_id": nt1["task_id"], "translations": {"1": "Магический клинок Зилора"}}, ensure_ascii=False), encoding="utf-8")
+            sub1 = json.loads(run_cli(
+                "submit-task", "--work", str(work), "--task-id", nt1["task_id"],
+                "--response", str(ans1), "--next", "--inline", "auto",
+            ).stdout)
+            self.assertEqual(sub1["status"], "closed")
+            self.assertEqual(sub1["next_task"]["state"], "complete")
+
+            app = run_cli("apply", str(mod_path), "--work", str(work), "--output", str(out_xml))
+            self.assertEqual(app.returncode, 0, app.stderr)
+            out_text = out_xml.read_text(encoding="utf-8-sig")
+            self.assertIn("<TRADUIT>Магический клинок Зилора</TRADUIT>", out_text)
+            self.assertIn("<ORIGINAL>Leave me alone.</ORIGINAL>\n    <TRADUIT></TRADUIT>\n    <STATUS>0</STATUS>", out_text)
+
+
 if __name__ == "__main__":
     unittest.main()
