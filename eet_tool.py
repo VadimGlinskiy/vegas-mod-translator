@@ -2989,8 +2989,9 @@ def _validate_record_translation(element, text: str) -> tuple[list[str], list[st
     if CP1251:
         try:
             text.encode('cp1251')
-        except UnicodeEncodeError:
-            errors.append('cp1251_encoding')
+        except UnicodeEncodeError as ex:
+            bad_ch = text[ex.start] if ex.start < len(text) else '?'
+            errors.append(f'cp1251_encoding:{bad_ch!r}(U+{ord(bad_ch):04X})')
     if champ != 'SCTX' and (grup, champ) not in BOOK_TEXT_FIELDS and (' !' in text or ' ?' in text):
         errors.append('space_before_punctuation')
     if (grup, champ) in BOOK_TEXT_FIELDS or TAG_CHECK_ALL:
