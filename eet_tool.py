@@ -658,7 +658,7 @@ def build_translation_plan(esps: list, bdd_exact: dict, bdd_gcn: dict, tm: dict)
         hit = bdd_exact.get((grup, champ, edid, normalized))
         if not hit:
             hit = bdd_gcn.get((grup, champ, normalized))
-        if hit and not _validate_record_translation(esp, hit)[0]:
+        if hit and not _validate_record_translation(e, hit)[0]:
             bdd_auto[idx] = hit
             assign(idx, 'bdd')
             continue
@@ -667,7 +667,7 @@ def build_translation_plan(esps: list, bdd_exact: dict, bdd_gcn: dict, tm: dict)
         if tm_hit:
             if (grup, champ) in INFO_TEXT_FIELDS and _tm_unsafe(tm_hit):
                 tm_skipped += 1
-            elif not _validate_record_translation(esp, tm_hit)[0]:
+            elif not _validate_record_translation(e, tm_hit)[0]:
                 tm_auto[idx] = tm_hit
                 assign(idx, 'tm')
                 continue
