@@ -64,20 +64,15 @@ def _sha256_text(text: str) -> str:
 
 def _extract_chunk_expected_indices(work_dir: Path, chunk_name: str) -> list[int]:
     chunks_dir = work_dir / 'chunks'
-    keys_path = chunks_dir / f'{chunk_name}.keys.json'
-    if keys_path.is_file():
+    for candidate in (
+        chunks_dir / f'{chunk_name}.keys.json',
+        chunks_dir / f'{chunk_name}.meta.json',
+        chunks_dir / f'{chunk_name}.json',
+    ):
+        if not candidate.is_file():
+            continue
         try:
-            raw = json.loads(keys_path.read_text(encoding='utf-8'))
-            if isinstance(raw, list):
-                return sorted(int(x) for x in raw if str(x).isdecimal())
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
-            pass
-    json_path = chunks_dir / f'{chunk_name}.json'
-    if json_path.is_file():
-        try:
-            raw = json.loads(json_path.read_text(encoding='utf-8'))
-            if isinstance(raw, dict):
-                return sorted(int(k) for k in raw.keys() if str(k).isdecimal())
+            raw = json.loads(candidate.read_text(encoding='utf-8'))
             if isinstance(raw, list):
                 out = []
                 for item in raw:
@@ -85,7 +80,12 @@ def _extract_chunk_expected_indices(work_dir: Path, chunk_name: str) -> list[int
                         out.append(int(item['idx']))
                     elif str(item).isdecimal():
                         out.append(int(item))
-                return sorted(set(out))
+                if out:
+                    return sorted(set(out))
+            elif isinstance(raw, dict):
+                out = [int(k) for k in raw.keys() if str(k).isdecimal()]
+                if out:
+                    return sorted(set(out))
         except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
             pass
     txt_path = chunks_dir / f'{chunk_name}.txt'
@@ -93,7 +93,7 @@ def _extract_chunk_expected_indices(work_dir: Path, chunk_name: str) -> list[int
         try:
             indices: list[int] = []
             for line in txt_path.read_text(encoding='utf-8').splitlines():
-                m = re.match(r'^\[(\d+)\]\s', line)
+                m = re.match(r'^\[(\d+)\](?:\s|:)', line)
                 if m:
                     indices.append(int(m.group(1)))
             if indices:
@@ -211,13 +211,16 @@ def _auto_migrate_legacy_work(tool, work_dir: Path, manifest: dict, esps: list) 
                 continue
             if expected_set and idx not in expected_set:
                 continue
+            rec_errors, rec_warnings = tool._validate_record_translation(esps[idx], val)
+            if rec_errors:
+                continue
             orig_text = esps[idx].findtext('ORIGINAL') or ''
             seeded[idx] = {
                 'chunk': chunk_label,
                 'output_rel': rel,
                 'orig_sha256': _sha256_text(orig_text),
                 'translation': val,
-                'warnings': [],
+                'warnings': rec_warnings,
             }
     if seeded:
         state.record_task_submission(

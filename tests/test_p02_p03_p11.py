@@ -331,6 +331,11 @@ class LegacyWorkAutoMigrationTests(unittest.TestCase):
             self.assertIn("<TRADUIT>Клинок Зилора</TRADUIT>", out_text)
             self.assertIn("<TRADUIT>Короткая записка из старой папки.</TRADUIT>", out_text)
 
+            # Re-running prepare on a work/ folder with existing translations MUST refuse unless --force is passed!
+            reprep = run_cli("prepare", str(mod), "--work", str(work))
+            self.assertNotEqual(reprep.returncode, 0)
+            self.assertIn("already contains existing translation progress", reprep.stderr + reprep.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

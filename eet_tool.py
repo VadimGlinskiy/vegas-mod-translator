@@ -826,6 +826,20 @@ def cmd_prepare(args):
         prev_mod = previous_manifest.get('mod_xml')
         if prev_mod and Path(prev_mod).resolve() != mod_path.resolve():
             sys.exit(f'ABORTED: {work_dir} was prepared for {prev_mod}, not {mod_path}. Use a separate --work dir.')
+        # Guard against accidentally wiping/re-bucketing a work/ folder that already has translations
+        if not getattr(args, 'force', False):
+            existing_out_files = [
+                p for p in out_dir.glob('*.json')
+                if p.name not in ('_bdd_auto.json', '_tm_auto.json') and p.stat().st_size > 4
+            ]
+            has_db = (work_dir / 'state' / 'project.sqlite').is_file()
+            if existing_out_files or has_db:
+                sys.exit(
+                    f'ABORTED: {work_dir} already contains existing translation progress '
+                    f'({len(existing_out_files)} out/*.json file(s), state_db={has_db}). '
+                    'Refusing to overwrite chunks/manifest. Use progress/next-task to continue, '
+                    'choose a new --work dir, or pass --force.'
+                )
     if not backup.exists():
         shutil.copy2(mod_path, backup)
 
@@ -3590,6 +3604,7 @@ def main():
     p3.add_argument('--tm', default=None, help='translation memory sqlite (default: data/tm.sqlite if it exists)')
     p3.add_argument('--chunk-words', type=int, default=8000)
     p3.add_argument('--only', default=None, help='translate only selected categories: comma-separated entity,script,quest,book,dialogue')
+    p3.add_argument('--force', action='store_true', help='allow re-preparing a work directory that already has translations')
 
     estimate = sub.add_parser('estimate', help='estimate plan and model volume without contacting a model')
     estimate.add_argument('mod_xml')
