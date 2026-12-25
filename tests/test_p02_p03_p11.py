@@ -51,7 +51,9 @@ class P02ConflictSafeRecoveryTests(unittest.TestCase):
                 encoding="utf-8-sig",
             )
             self.assertEqual(run_cli("prepare", str(mod), "--work", str(work)).returncode, 0)
-            nt = json.loads(run_cli("next-task", "--work", str(work)).stdout)
+            nt_res = run_cli("next-task", "--work", str(work))
+            self.assertEqual(nt_res.returncode, 0, nt_res.stderr)
+            nt = json.loads(nt_res.stdout)
             ans = root / "ans.json"
             ans.write_text(
                 json.dumps(
@@ -173,7 +175,9 @@ class P03DispatchAndProjectBindingTests(unittest.TestCase):
                 encoding="utf-8-sig",
             )
             self.assertEqual(run_cli("prepare", str(mod), "--work", str(work)).returncode, 0)
-            nt = json.loads(run_cli("next-task", "--work", str(work)).stdout)
+            nt_res = run_cli("next-task", "--work", str(work))
+            self.assertEqual(nt_res.returncode, 0, nt_res.stderr)
+            nt = json.loads(nt_res.stdout)
             # Simulate pre-P0.3 legacy task with dispatch_id = NULL in SQLite
             conn = sqlite3.connect(str(work / "state" / "project.sqlite"))
             with conn:
@@ -269,6 +273,63 @@ class P11ExactInlineUtf8BoundaryTests(unittest.TestCase):
             self.assertNotIn("task_payload", sub_ac_over_obj["next_task"])
             self.assertTrue(sub_ac_over_obj["next_task"].get("inline_omitted"))
             self.assertLessEqual(len((sub_ac_over.stdout.rstrip("\r\n") + "\n").encode("utf-8")), ac_bytes - 1)
+
+
+class LegacyWorkAutoMigrationTests(unittest.TestCase):
+    def test_legacy_work_without_registry_and_state_auto_migrates_preserving_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod, work, out_xml = root / "legacy_mod.xml", root / "work", root / "legacy_mod_ru.xml"
+            mod.write_text(
+                make_xml([
+                    {"grup": "WEAP", "champ": "FULL", "edid": "W1", "orig": "Frostblade of Zylor"},
+                    {"grup": "BOOK", "champ": "DESC", "edid": "B1", "orig": "Short note from legacy work."},
+                ]),
+                encoding="utf-8-sig",
+            )
+            self.assertEqual(run_cli("prepare", str(mod), "--work", str(work)).returncode, 0)
+            # Simulate a pre-migration legacy work/ folder:
+            # 1) Already-translated out/ent_01.json exists
+            (work / "out" / "ent_01.json").write_text(json.dumps({"0": "Клинок Зилора"}, ensure_ascii=False), encoding="utf-8")
+            # 2) Strip output_registry.json, state/, source_xml_sha256, and translation_plan
+            (work / "output_registry.json").unlink()
+            mdata = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+            mdata.pop("source_xml_sha256", None)
+            mdata.pop("translation_plan", None)
+            (work / "manifest.json").write_text(json.dumps(mdata, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            # Running next-task on the legacy folder must auto-migrate, preserve out/ent_01.json, and issue ONLY the remaining book!
+            nt_res = run_cli("next-task", "--work", str(work))
+            self.assertEqual(nt_res.returncode, 0, nt_res.stderr)
+            nt = json.loads(nt_res.stdout)
+            self.assertEqual(nt["state"], "ready")
+            self.assertEqual(nt["kind"], "book")
+            self.assertTrue((work / "output_registry.json").is_file())
+            self.assertTrue((work / "state" / "project.sqlite").is_file())
+
+            # Finish the remaining book and assemble -> BOTH the preserved legacy entity and new book must be in output!
+            ans = root / "ans_book.json"
+            ans.write_text(
+                json.dumps(
+                    {
+                        "task_id": nt["task_id"],
+                        "dispatch_id": nt["dispatch_id"],
+                        "project_id": nt["project_id"],
+                        "translations": {"1": "Короткая записка из старой папки."},
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            sub = json.loads(run_cli("submit-task", "--work", str(work), "--task-id", nt["task_id"], "--response", str(ans), "--next").stdout)
+            self.assertEqual(sub["status"], "closed")
+            self.assertEqual(sub["next_task"]["state"], "complete")
+
+            ap = run_cli("apply", str(mod), "--work", str(work), "--output", str(out_xml))
+            self.assertEqual(ap.returncode, 0, ap.stderr)
+            out_text = out_xml.read_text(encoding="utf-8-sig")
+            self.assertIn("<TRADUIT>Клинок Зилора</TRADUIT>", out_text)
+            self.assertIn("<TRADUIT>Короткая записка из старой папки.</TRADUIT>", out_text)
 
 
 if __name__ == "__main__":

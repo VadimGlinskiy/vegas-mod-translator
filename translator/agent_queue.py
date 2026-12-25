@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -61,6 +62,178 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
+def _extract_chunk_expected_indices(work_dir: Path, chunk_name: str) -> list[int]:
+    chunks_dir = work_dir / 'chunks'
+    keys_path = chunks_dir / f'{chunk_name}.keys.json'
+    if keys_path.is_file():
+        try:
+            raw = json.loads(keys_path.read_text(encoding='utf-8'))
+            if isinstance(raw, list):
+                return sorted(int(x) for x in raw if str(x).isdecimal())
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            pass
+    json_path = chunks_dir / f'{chunk_name}.json'
+    if json_path.is_file():
+        try:
+            raw = json.loads(json_path.read_text(encoding='utf-8'))
+            if isinstance(raw, dict):
+                return sorted(int(k) for k in raw.keys() if str(k).isdecimal())
+            if isinstance(raw, list):
+                out = []
+                for item in raw:
+                    if isinstance(item, dict) and str(item.get('idx', '')).isdecimal():
+                        out.append(int(item['idx']))
+                    elif str(item).isdecimal():
+                        out.append(int(item))
+                return sorted(set(out))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            pass
+    txt_path = chunks_dir / f'{chunk_name}.txt'
+    if txt_path.is_file():
+        try:
+            indices: list[int] = []
+            for line in txt_path.read_text(encoding='utf-8').splitlines():
+                m = re.match(r'^\[(\d+)\]\s', line)
+                if m:
+                    indices.append(int(m.group(1)))
+            if indices:
+                return sorted(set(indices))
+        except (OSError, UnicodeDecodeError, ValueError):
+            pass
+    return []
+
+
+def _auto_migrate_legacy_work(tool, work_dir: Path, manifest: dict, esps: list) -> tuple[dict, dict]:
+    """Upgrade a legacy work/ directory (missing output_registry.json / state/) without losing any out/*.json work."""
+    backup = work_dir / 'orig_backup.xml'
+    source_sha = str(manifest.get('source_xml_sha256') or '').strip()
+    if not source_sha:
+        source_sha = hashlib.sha256(backup.read_bytes()).hexdigest()
+        manifest['source_xml_sha256'] = source_sha
+
+    def _keys_from_out_json(rel: str) -> list[int]:
+        p = work_dir / Path(rel)
+        if not p.is_file():
+            return []
+        try:
+            data = json.loads(p.read_text(encoding='utf-8'))
+            if isinstance(data, dict):
+                return sorted(int(k) for k in data.keys() if str(k).isdecimal())
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            pass
+        return []
+
+    status_indices: list[int] = []
+    si_path = work_dir / 'status_issues.json'
+    if si_path.is_file():
+        try:
+            rows = json.loads(si_path.read_text(encoding='utf-8'))
+            if isinstance(rows, list):
+                status_indices = sorted(
+                    int(r['idx']) for r in rows
+                    if isinstance(r, dict) and str(r.get('idx', '')).isdecimal()
+                )
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            status_indices = []
+
+    bdd_indices = _keys_from_out_json('out/_bdd_auto.json')
+    tm_indices = _keys_from_out_json('out/_tm_auto.json')
+
+    outputs: dict[str, dict[str, Any]] = {
+        'out/_bdd_auto.json': {'kind': 'bdd_auto', 'expected_indices': bdd_indices, 'required': True, 'allow_partial': True},
+        'out/_tm_auto.json': {'kind': 'tm_auto', 'expected_indices': tm_indices, 'required': True, 'allow_partial': True},
+        'out/status_fixes.json': {'kind': 'status_fixes', 'expected_indices': status_indices, 'required': False, 'allow_partial': True},
+        'out/manual.json': {'kind': 'manual', 'expected_indices': [], 'required': False, 'allow_partial': True},
+    }
+
+    all_required: set[int] = set(bdd_indices) | set(tm_indices) | set(status_indices)
+    for chunk_name, chunk_info in manifest.get('chunks', {}).items():
+        if not isinstance(chunk_info, dict):
+            continue
+        expected = _extract_chunk_expected_indices(work_dir, chunk_name)
+        rel = f'out/{chunk_name}.json'
+        outputs[rel] = {
+            'kind': str(chunk_info.get('type') or 'entity'),
+            'expected_indices': expected,
+            'required': True,
+            'allow_partial': False,
+        }
+        all_required.update(expected)
+
+    if not isinstance(manifest.get('translation_plan'), dict):
+        manifest['translation_plan'] = {
+            'required_indices': sorted(all_required),
+            'uncovered_fields': [],
+        }
+
+    mod_xml_str = str(manifest.get('mod_xml') or '')
+    registry = {
+        'schema_version': 1,
+        'project': {
+            'mod_xml': mod_xml_str,
+            'source_xml_sha256': source_sha,
+            'total_esps': len(esps),
+        },
+        'outputs': outputs,
+    }
+
+    reg_path = work_dir / 'output_registry.json'
+    tool._write_json_atomic(reg_path, registry)
+    manifest['output_registry'] = {
+        'path': reg_path.name,
+        'sha256': hashlib.sha256(reg_path.read_bytes()).hexdigest(),
+    }
+    tool._write_json_atomic(work_dir / 'manifest.json', manifest)
+
+    # Seed state/project.sqlite with any already-valid translations from existing out/*.json (never overwrites out/)
+    state = ProjectState(work_dir)
+    state.init_schema(source_xml_sha256=source_sha, mod_xml=mod_xml_str, total_esps=len(esps))
+    seeded: dict[int, dict[str, Any]] = {}
+    for rel, spec in outputs.items():
+        if rel in ('out/_bdd_auto.json', 'out/_tm_auto.json'):
+            continue
+        p = work_dir / Path(rel)
+        if not p.is_file():
+            continue
+        try:
+            raw = json.loads(p.read_text(encoding='utf-8'))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        chunk_label = Path(rel).stem
+        expected_set = set(spec.get('expected_indices') or [])
+        for k, val in raw.items():
+            if not str(k).isdecimal() or not isinstance(val, str) or not val.strip():
+                continue
+            idx = int(k)
+            if idx < 0 or idx >= len(esps):
+                continue
+            if expected_set and idx not in expected_set:
+                continue
+            orig_text = esps[idx].findtext('ORIGINAL') or ''
+            seeded[idx] = {
+                'chunk': chunk_label,
+                'output_rel': rel,
+                'orig_sha256': _sha256_text(orig_text),
+                'translation': val,
+                'warnings': [],
+            }
+    if seeded:
+        state.record_task_submission(
+            task_id='legacy_migration_seed',
+            accepted=seeded,
+            rejected={},
+            close_task=True,
+            response_sha256=_sha256_text(f'legacy:{len(seeded)}'),
+        )
+    print(
+        f'[auto-migrated legacy work {work_dir.name}: created output_registry.json + state/project.sqlite, preserved {len(seeded)} translations]',
+        file=sys.stderr,
+    )
+    return manifest, registry
+
+
 def _load_project_context(tool, work_dir: Path) -> tuple[dict, dict, list]:
     manifest_path = work_dir / 'manifest.json'
     if not manifest_path.is_file():
@@ -71,17 +244,20 @@ def _load_project_context(tool, work_dir: Path) -> tuple[dict, dict, list]:
         tool._modern_fail(6, f'INCOMPATIBLE WORK: cannot read manifest {manifest_path}: {ex}')
     if not isinstance(manifest, dict) or not isinstance(manifest.get('chunks'), dict):
         tool._modern_fail(6, f'INCOMPATIBLE WORK: manifest has no valid chunk plan: {manifest_path}')
-    try:
-        registry = tool._read_output_registry(work_dir)
-    except SystemExit as ex:
-        tool._modern_fail(6, str(ex))
-    if registry is None:
-        tool._modern_fail(6, f'INCOMPATIBLE WORK: output registry is missing from {work_dir}')
     backup = work_dir / 'orig_backup.xml'
     try:
         esps = ET.parse(backup).getroot().findall('ESP')
     except (OSError, ET.ParseError) as ex:
         tool._modern_fail(6, f'INCOMPATIBLE WORK: cannot read source backup {backup}: {ex}')
+    if not (work_dir / 'output_registry.json').is_file() and (work_dir / 'chunks').is_dir():
+        manifest, registry = _auto_migrate_legacy_work(tool, work_dir, manifest, esps)
+    else:
+        try:
+            registry = tool._read_output_registry(work_dir)
+        except SystemExit as ex:
+            tool._modern_fail(6, str(ex))
+        if registry is None:
+            tool._modern_fail(6, f'INCOMPATIBLE WORK: output registry is missing from {work_dir}')
     return manifest, registry, esps
 
 
