@@ -3640,6 +3640,9 @@ def main():
     next_task.add_argument('--context-tokens', type=int, default=None)
     next_task.add_argument('--inline', nargs='?', const='auto', default='off', choices=['off', 'auto', 'always'], help='embed task JSON in stdout when within --inline-max-bytes (always writes task_file backup)')
     next_task.add_argument('--inline-max-bytes', type=int, default=8192)
+    next_task.add_argument('--worker', default=None, help='optional worker ID for parallel subagent leases')
+    next_task.add_argument('--chunk', default=None, help='optional chunk name to restrict this worker to')
+    next_task.add_argument('--lease-seconds', type=int, default=1800, help='lease TTL in seconds for worker tasks')
     next_task.add_argument('--db', default=str(DEFAULT_DB))
 
     submit_task = sub.add_parser('submit-task', help='validate and accept an agent JSON response for an open task')
@@ -3649,6 +3652,9 @@ def main():
     submit_task.add_argument('--next', action='store_true', help='immediately issue the next task in the same CLI call')
     submit_task.add_argument('--inline', nargs='?', const='auto', default='off', choices=['off', 'auto', 'always'], help='when used with --next, embed next task JSON in stdout up to --inline-max-bytes')
     submit_task.add_argument('--inline-max-bytes', type=int, default=8192)
+    submit_task.add_argument('--worker', default=None, help='optional worker ID for parallel subagent leases with --next')
+    submit_task.add_argument('--chunk', default=None, help='optional chunk name for this worker with --next')
+    submit_task.add_argument('--lease-seconds', type=int, default=1800, help='lease TTL in seconds for --next')
     submit_task.add_argument('--db', default=str(DEFAULT_DB))
 
     export_rev = sub.add_parser('export-review', help='export pending review items to JSONL')

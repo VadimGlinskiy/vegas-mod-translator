@@ -1022,9 +1022,12 @@ def _issue_next_task(
             blk_resp['blocked_details'] = snapshot['blocked_details']
         return blk_resp
 
-    # Idempotency: return existing open task if still valid
+    # Idempotency: return existing open task for this worker if still valid
+    worker_id = str(getattr(args, 'worker', None) or 'default').strip() or 'default'
+    only_chunk = str(getattr(args, 'chunk', None) or '').strip() or None
+    lease_seconds = max(30, int(getattr(args, 'lease_seconds', 1800) or 1800))
     project_id = state.get_meta().get('project_id', manifest['source_xml_sha256'][:16])
-    open_task = state.get_open_task()
+    open_task = state.get_open_task(worker_id=worker_id)
     if open_task is not None:
         task_path = Path(open_task['task_file'])
         if open_task['source_xml_sha256'] == manifest['source_xml_sha256'] and task_path.is_file():
@@ -1045,6 +1048,8 @@ def _issue_next_task(
                     'task_id': open_task['task_id'],
                 },
             }
+            if worker_id != 'default':
+                resp['worker_id'] = worker_id
             if open_task.get('dispatch_id'):
                 resp['dispatch_id'] = open_task['dispatch_id']
             first_meta = next(iter(key_map.values()), {}) if isinstance(key_map, dict) else {}
@@ -1059,23 +1064,51 @@ def _issue_next_task(
 
     valid_merged, _, _ = _get_validated_map(tool, work_dir, esps, registry, state)
     review_records = state.get_review_records()
+    locked_indices = state.get_locked_indices(exclude_worker=worker_id)
     units = _ordered_work_units(manifest, registry)
+
+    # Stage barrier: never start dependent stages (quest/book/dialogue) while entity chunks still have unvalidated rows
+    entity_pending = any(
+        idx not in valid_merged and idx not in review_records
+        for u in units if u['kind'] == 'entity'
+        for idx in u['expected_indices']
+    )
+    if only_chunk is not None:
+        candidate_units = [u for u in units if u['chunk'] == only_chunk]
+        if not candidate_units:
+            tool._modern_fail(2, f'ARGUMENT ERROR: unknown chunk {only_chunk!r} in {work_dir}')
+    else:
+        candidate_units = [u for u in units if (not entity_pending or u['kind'] in ('status_review', 'entity'))]
 
     while True:
         next_unit = None
         remaining: list[int] = []
-        for unit in units:
-            rem = [idx for idx in unit['expected_indices'] if idx not in valid_merged and idx not in review_records]
-            if rem:
+        any_locked_in_scope = False
+        for unit in candidate_units:
+            unsolved = [idx for idx in unit['expected_indices'] if idx not in valid_merged and idx not in review_records]
+            if not unsolved:
+                continue
+            free = [idx for idx in unsolved if idx not in locked_indices]
+            if free:
                 next_unit = unit
-                remaining = rem
+                remaining = free
                 break
+            any_locked_in_scope = True
 
         if next_unit is None:
-            cur_reviews = len(review_records) + snapshot['review_count']
-            if cur_reviews > 0:
+            if any_locked_in_scope:
                 return {
-                    'schema_version': 1,
+                    'schema_version': 2,
+                    'state': 'waiting',
+                    'worker_id': worker_id,
+                    'stop_reason': 'all_current_stage_tasks_leased',
+                    'active_workers': state.get_active_worker_tasks(),
+                    'next_action': {'action': 'wait', 'work': str(work_dir)},
+                }
+            cur_reviews = len(review_records) + snapshot['review_count']
+            if cur_reviews > 0 and only_chunk is None:
+                return {
+                    'schema_version': 2,
                     'state': 'review',
                     'review_count': max(len(review_records), snapshot['review_count']),
                     'stop_reason': 'mandatory_review_pending',
@@ -1086,8 +1119,9 @@ def _issue_next_task(
                     },
                 }
             return {
-                'schema_version': 1,
+                'schema_version': 2,
                 'state': 'complete',
+                **({'chunk': only_chunk} if only_chunk else {}),
                 'next_action': snapshot['next_action'],
             }
 
@@ -1115,8 +1149,9 @@ def _issue_next_task(
     db_arg = getattr(args, 'db', None)
     db_path = Path(db_arg).resolve() if db_arg else None
     task_counts = state.count_tasks()
-    seq = task_counts['open'] + task_counts['partial'] + task_counts['closed'] + 1
-    task_id = f"{next_unit['chunk']}_t{seq:04d}"
+    seq = sum(task_counts.values()) + 1
+    w_tag = f'_{re.sub(r"[^A-Za-z0-9_-]", "", worker_id)[:12]}' if worker_id != 'default' else ''
+    task_id = f"{next_unit['chunk']}_t{seq:04d}{w_tag}"
 
     def _assemble_payload(sel: list[int], base_ctx: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         s_ctx = _enrich_task_context(tool, work_dir, next_unit, sel, esps, valid_merged, base_ctx)
@@ -1422,6 +1457,8 @@ def _issue_next_task(
         source_xml_sha256=manifest['source_xml_sha256'],
         key_map=key_map,
         dispatch_id=dispatch_id,
+        worker_id=worker_id,
+        lease_seconds=lease_seconds,
     )
     resp = {
         'schema_version': 2,
@@ -1440,6 +1477,8 @@ def _issue_next_task(
             'task_id': task_id,
         },
     }
+    if worker_id != 'default':
+        resp['worker_id'] = worker_id
     if part_index_for_dispatch is not None:
         resp['part_index'] = part_index_for_dispatch
     if inline_mode in ('auto', 'always'):

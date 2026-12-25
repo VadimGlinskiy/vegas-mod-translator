@@ -337,5 +337,53 @@ class LegacyWorkAutoMigrationTests(unittest.TestCase):
             self.assertIn("already contains existing translation progress", reprep.stderr + reprep.stdout)
 
 
+class ParallelWorkerLeaseTests(unittest.TestCase):
+    def test_parallel_workers_claim_disjoint_batches_respect_stage_barrier_and_expire_leases(self) -> None:
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod, work = root / "pw.xml", root / "work"
+            mod.write_text(
+                make_xml([
+                    {"grup": "WEAP", "champ": "FULL", "edid": "W1", "orig": "Frostblade of Zylor"},
+                    {"grup": "WEAP", "champ": "FULL", "edid": "W2", "orig": "Sunblade of Korin"},
+                    {"grup": "BOOK", "champ": "DESC", "edid": "B1", "orig": "Short book after entities."},
+                ]),
+                encoding="utf-8-sig",
+            )
+            self.assertEqual(run_cli("prepare", str(mod), "--work", str(work)).returncode, 0)
+
+            # Worker 1 claims 1 entity row (max-rows=1)
+            w1 = json.loads(run_cli("next-task", "--work", str(work), "--worker", "w1", "--max-rows", "1").stdout)
+            self.assertEqual(w1["state"], "ready")
+            self.assertEqual(w1["worker_id"], "w1")
+            self.assertEqual(w1["kind"], "entity")
+
+            # Worker 2 claims the OTHER entity row (zero overlap!)
+            w2 = json.loads(run_cli("next-task", "--work", str(work), "--worker", "w2", "--max-rows", "1").stdout)
+            self.assertEqual(w2["state"], "ready")
+            self.assertEqual(w2["worker_id"], "w2")
+            self.assertEqual(w2["kind"], "entity")
+            self.assertNotEqual(w1["task_id"], w2["task_id"])
+            pl1 = json.loads(Path(w1["task_file"]).read_text(encoding="utf-8"))
+            pl2 = json.loads(Path(w2["task_file"]).read_text(encoding="utf-8"))
+            self.assertNotEqual(pl1["targets"]["1"], pl2["targets"]["1"])
+
+            # Worker 3 asks while all entity rows are leased -> MUST get state='waiting' (stage barrier blocks jumping to BOOK!)
+            w3 = json.loads(run_cli("next-task", "--work", str(work), "--worker", "w3").stdout)
+            self.assertEqual(w3["state"], "waiting")
+            self.assertEqual(w3["stop_reason"], "all_current_stage_tasks_leased")
+
+            # Expire w2's lease in SQLite -> w3 can now claim w2's abandoned row!
+            conn = sqlite3.connect(str(work / "state" / "project.sqlite"))
+            with conn:
+                conn.execute("UPDATE tasks SET lease_until = 1.0 WHERE task_id = ?", (w2["task_id"],))
+            conn.close()
+            w3_retry = json.loads(run_cli("next-task", "--work", str(work), "--worker", "w3", "--max-rows", "1").stdout)
+            self.assertEqual(w3_retry["state"], "ready")
+            pl3 = json.loads(Path(w3_retry["task_file"]).read_text(encoding="utf-8"))
+            self.assertEqual(pl3["targets"]["1"], pl2["targets"]["1"])
+
+
 if __name__ == "__main__":
     unittest.main()

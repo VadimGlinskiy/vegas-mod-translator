@@ -70,6 +70,8 @@ class ProjectState:
                         key_map_json TEXT NOT NULL,
                         response_sha256 TEXT,
                         dispatch_id TEXT,
+                        worker_id TEXT,
+                        lease_until REAL,
                         created_at TEXT NOT NULL,
                         closed_at TEXT
                     );
@@ -92,10 +94,14 @@ class ProjectState:
                     );
                     '''
                 )
-                # Backward-compatible migration: add dispatch_id to pre-existing tasks table
+                # Backward-compatible migration: add dispatch_id, worker_id, lease_until to pre-existing tasks table
                 cols = {row['name'] for row in conn.execute('PRAGMA table_info(tasks)').fetchall()}
                 if 'dispatch_id' not in cols:
                     conn.execute('ALTER TABLE tasks ADD COLUMN dispatch_id TEXT')
+                if 'worker_id' not in cols:
+                    conn.execute('ALTER TABLE tasks ADD COLUMN worker_id TEXT')
+                if 'lease_until' not in cols:
+                    conn.execute('ALTER TABLE tasks ADD COLUMN lease_until REAL')
 
                 existing_source = conn.execute(
                     "SELECT value FROM meta WHERE key = 'source_xml_sha256'"
@@ -135,15 +141,80 @@ class ProjectState:
         finally:
             conn.close()
 
-    def get_open_task(self) -> dict[str, Any] | None:
+    def expire_stale_leases(self, now_ts: float | None = None) -> int:
         if not self.db_path.is_file():
-            return None
+            return 0
+        now = time.time() if now_ts is None else float(now_ts)
         conn = self._connect()
         try:
-            row = conn.execute(
-                "SELECT * FROM tasks WHERE status = 'open' ORDER BY created_at ASC LIMIT 1"
-            ).fetchone()
+            with conn:
+                cur = conn.execute(
+                    "UPDATE tasks SET status = 'expired', closed_at = ? "
+                    "WHERE status = 'open' AND lease_until IS NOT NULL AND lease_until < ?",
+                    (_now_utc(), now),
+                )
+                return cur.rowcount
+        finally:
+            conn.close()
+
+    def get_open_task(self, worker_id: str | None = None) -> dict[str, Any] | None:
+        if not self.db_path.is_file():
+            return None
+        self.expire_stale_leases()
+        conn = self._connect()
+        try:
+            if worker_id is None or worker_id == 'default':
+                row = conn.execute(
+                    "SELECT * FROM tasks WHERE status = 'open' AND (worker_id IS NULL OR worker_id = 'default') "
+                    "ORDER BY created_at ASC LIMIT 1"
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM tasks WHERE status = 'open' AND worker_id = ? "
+                    "ORDER BY created_at ASC LIMIT 1",
+                    (worker_id,),
+                ).fetchone()
             return dict(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def get_locked_indices(self, exclude_worker: str | None = None) -> set[int]:
+        if not self.db_path.is_file():
+            return set()
+        self.expire_stale_leases()
+        conn = self._connect()
+        try:
+            if exclude_worker is None:
+                rows = conn.execute("SELECT key_map_json FROM tasks WHERE status = 'open'").fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT key_map_json FROM tasks WHERE status = 'open' AND COALESCE(worker_id, 'default') != ?",
+                    (exclude_worker,),
+                ).fetchall()
+            locked: set[int] = set()
+            for row in rows:
+                try:
+                    km = json.loads(row['key_map_json'])
+                    if isinstance(km, dict):
+                        for meta in km.values():
+                            if isinstance(meta, dict) and str(meta.get('idx', '')).isdecimal():
+                                locked.add(int(meta['idx']))
+                except (json.JSONDecodeError, ValueError):
+                    continue
+            return locked
+        finally:
+            conn.close()
+
+    def get_active_worker_tasks(self) -> list[dict[str, Any]]:
+        if not self.db_path.is_file():
+            return []
+        self.expire_stale_leases()
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT task_id, worker_id, chunk, kind, lease_until FROM tasks WHERE status = 'open' ORDER BY created_at ASC"
+            ).fetchall()
+            return [dict(r) for r in rows]
         finally:
             conn.close()
 
@@ -168,29 +239,39 @@ class ProjectState:
         source_xml_sha256: str,
         key_map: dict[str, dict[str, Any]],
         dispatch_id: str | None = None,
+        worker_id: str = 'default',
+        lease_seconds: int = 1800,
     ) -> None:
         conn = self._connect()
+        lease_until = time.time() + max(1, int(lease_seconds)) if lease_seconds > 0 else None
         try:
-            with conn:
-                conn.execute(
-                    '''
-                    INSERT INTO tasks (
-                        task_id, kind, chunk, output_rel, status, task_file,
-                        source_xml_sha256, key_map_json, response_sha256, dispatch_id, created_at, closed_at
-                    ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, NULL, ?, ?, NULL)
-                    ''',
-                    (
-                        task_id,
-                        kind,
-                        chunk,
-                        output_rel,
-                        task_file,
-                        source_xml_sha256,
-                        json.dumps(key_map, ensure_ascii=False, sort_keys=True),
-                        dispatch_id,
-                        _now_utc(),
-                    ),
-                )
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute(
+                '''
+                INSERT INTO tasks (
+                    task_id, kind, chunk, output_rel, status, task_file,
+                    source_xml_sha256, key_map_json, response_sha256, dispatch_id,
+                    worker_id, lease_until, created_at, closed_at
+                ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, NULL, ?, ?, ?, ?, NULL)
+                ''',
+                (
+                    task_id,
+                    kind,
+                    chunk,
+                    output_rel,
+                    task_file,
+                    source_xml_sha256,
+                    json.dumps(key_map, ensure_ascii=False, sort_keys=True),
+                    dispatch_id,
+                    worker_id,
+                    lease_until,
+                    _now_utc(),
+                ),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
@@ -311,11 +392,11 @@ class ProjectState:
 
     def count_tasks(self) -> dict[str, int]:
         if not self.db_path.is_file():
-            return {'open': 0, 'partial': 0, 'closed': 0}
+            return {'open': 0, 'partial': 0, 'closed': 0, 'expired': 0}
         conn = self._connect()
         try:
             rows = conn.execute('SELECT status, COUNT(*) AS cnt FROM tasks GROUP BY status').fetchall()
-            counts = {'open': 0, 'partial': 0, 'closed': 0}
+            counts = {'open': 0, 'partial': 0, 'closed': 0, 'expired': 0}
             for row in rows:
                 counts[str(row['status'])] = int(row['cnt'])
             return counts
