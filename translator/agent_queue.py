@@ -808,6 +808,15 @@ def build_progress_snapshot(
     pending_count = len(pending_required)
     ready_count = len(ready_units)
 
+    blocked_details: list[dict[str, Any]] = []
+    for rel_f, bad_map in sorted(invalid_by_file.items()):
+        for bad_idx, bad_errs in sorted(bad_map.items())[:15]:
+            blocked_details.append({'file': rel_f, 'idx': bad_idx, 'errors': bad_errs})
+            if len(blocked_details) >= 15:
+                break
+        if len(blocked_details) >= 15:
+            break
+
     if blocked_count > 0:
         stage = 'blocked'
         stop_reason = 'output_conflict' if output_conflicts else (blocked_reasons[0] if blocked_reasons else 'invalid_records_in_outputs')
@@ -875,6 +884,7 @@ def build_progress_snapshot(
         'review_count': review_count,
         'blocked_count': blocked_count,
         'stop_reason': stop_reason,
+        **({'blocked_details': blocked_details} if blocked_details else {}),
         'next_action': next_action,
         'usage': usage_json,
         'reports': reports,
@@ -1001,13 +1011,16 @@ def _issue_next_task(
     # Check blockers / reviews first (reusing already-loaded project context!)
     snapshot = build_progress_snapshot(tool, work_dir, loaded=loaded)
     if snapshot['blocked_count'] > 0:
-        return {
+        blk_resp: dict[str, Any] = {
             'schema_version': 1,
             'state': 'blocked',
             'blocked_count': snapshot['blocked_count'],
             'stop_reason': snapshot['stop_reason'],
             'next_action': snapshot['next_action'],
         }
+        if snapshot.get('blocked_details'):
+            blk_resp['blocked_details'] = snapshot['blocked_details']
+        return blk_resp
 
     # Idempotency: return existing open task if still valid
     project_id = state.get_meta().get('project_id', manifest['source_xml_sha256'][:16])
