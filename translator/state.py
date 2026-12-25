@@ -5,10 +5,11 @@ import hashlib
 import json
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
-STATE_SCHEMA_VERSION = 1
+STATE_SCHEMA_VERSION = 2
 
 
 def _now_utc() -> str:
@@ -68,11 +69,34 @@ class ProjectState:
                         source_xml_sha256 TEXT NOT NULL,
                         key_map_json TEXT NOT NULL,
                         response_sha256 TEXT,
+                        dispatch_id TEXT,
                         created_at TEXT NOT NULL,
                         closed_at TEXT
                     );
+                    CREATE TABLE IF NOT EXISTS book_parts (
+                        idx INTEGER NOT NULL,
+                        part_idx INTEGER NOT NULL,
+                        orig_sha256 TEXT NOT NULL,
+                        total_parts INTEGER NOT NULL,
+                        masked TEXT NOT NULL,
+                        sep TEXT NOT NULL,
+                        open_tags_json TEXT NOT NULL,
+                        part_markers_json TEXT NOT NULL,
+                        all_markers_json TEXT NOT NULL,
+                        boundary_note TEXT,
+                        book_meta_json TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        translation TEXT,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (idx, part_idx)
+                    );
                     '''
                 )
+                # Backward-compatible migration: add dispatch_id to pre-existing tasks table
+                cols = {row['name'] for row in conn.execute('PRAGMA table_info(tasks)').fetchall()}
+                if 'dispatch_id' not in cols:
+                    conn.execute('ALTER TABLE tasks ADD COLUMN dispatch_id TEXT')
+
                 existing_source = conn.execute(
                     "SELECT value FROM meta WHERE key = 'source_xml_sha256'"
                 ).fetchone()
@@ -80,11 +104,20 @@ class ProjectState:
                     raise ValueError(
                         f'State DB belongs to a different source XML ({existing_source["value"]} != {source_xml_sha256})'
                     )
+                existing_proj = conn.execute(
+                    "SELECT value FROM meta WHERE key = 'project_id'"
+                ).fetchone()
+                project_id = (
+                    existing_proj['value']
+                    if existing_proj is not None
+                    else f'{source_xml_sha256[:12]}_{uuid.uuid4().hex[:8]}'
+                )
                 conn.executemany(
                     'INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)',
                     [
                         ('schema_version', str(STATE_SCHEMA_VERSION)),
                         ('source_xml_sha256', source_xml_sha256),
+                        ('project_id', project_id),
                         ('mod_xml', mod_xml),
                         ('total_esps', str(total_esps)),
                     ],
@@ -134,6 +167,7 @@ class ProjectState:
         task_file: str,
         source_xml_sha256: str,
         key_map: dict[str, dict[str, Any]],
+        dispatch_id: str | None = None,
     ) -> None:
         conn = self._connect()
         try:
@@ -142,8 +176,8 @@ class ProjectState:
                     '''
                     INSERT INTO tasks (
                         task_id, kind, chunk, output_rel, status, task_file,
-                        source_xml_sha256, key_map_json, response_sha256, created_at, closed_at
-                    ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, NULL, ?, NULL)
+                        source_xml_sha256, key_map_json, response_sha256, dispatch_id, created_at, closed_at
+                    ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, NULL, ?, ?, NULL)
                     ''',
                     (
                         task_id,
@@ -153,6 +187,7 @@ class ProjectState:
                         task_file,
                         source_xml_sha256,
                         json.dumps(key_map, ensure_ascii=False, sort_keys=True),
+                        dispatch_id,
                         _now_utc(),
                     ),
                 )
@@ -284,5 +319,162 @@ class ProjectState:
             for row in rows:
                 counts[str(row['status'])] = int(row['cnt'])
             return counts
+        finally:
+            conn.close()
+
+    def get_book_parts(self, idx: int, orig_sha256: str) -> list[dict[str, Any]]:
+        if not self.db_path.is_file():
+            return []
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                'SELECT * FROM book_parts WHERE idx = ? AND orig_sha256 = ? ORDER BY part_idx ASC',
+                (idx, orig_sha256),
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for row in rows:
+                item = dict(row)
+                item['open_tags'] = json.loads(item['open_tags_json'])
+                item['part_markers'] = json.loads(item['part_markers_json'])
+                item['all_markers'] = json.loads(item['all_markers_json'])
+                item['book_meta'] = json.loads(item['book_meta_json'])
+                out.append(item)
+            return out
+        finally:
+            conn.close()
+
+    def save_book_parts(
+        self,
+        *,
+        idx: int,
+        orig_sha256: str,
+        all_markers: list[dict[str, str]],
+        book_meta: dict[str, Any],
+        parts: list[dict[str, Any]],
+    ) -> None:
+        now = _now_utc()
+        conn = self._connect()
+        all_m_json = json.dumps(all_markers, ensure_ascii=False)
+        meta_json = json.dumps(book_meta, ensure_ascii=False)
+        try:
+            with conn:
+                conn.execute('DELETE FROM book_parts WHERE idx = ?', (idx,))
+                for p in parts:
+                    conn.execute(
+                        '''
+                        INSERT INTO book_parts (
+                            idx, part_idx, orig_sha256, total_parts, masked, sep,
+                            open_tags_json, part_markers_json, all_markers_json,
+                            boundary_note, book_meta_json, status, translation, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?)
+                        ''',
+                        (
+                            idx,
+                            int(p['part_idx']),
+                            orig_sha256,
+                            int(p['total_parts']),
+                            p['masked'],
+                            p['sep'],
+                            json.dumps(p.get('open_tags', []), ensure_ascii=False),
+                            json.dumps(p.get('part_markers', []), ensure_ascii=False),
+                            all_m_json,
+                            p.get('boundary_note'),
+                            meta_json,
+                            now,
+                        ),
+                    )
+        finally:
+            conn.close()
+
+    def accept_book_part(self, *, idx: int, part_idx: int, translation: str) -> dict[str, Any]:
+        """Accept a translated book part; if an earlier accepted part changed, mark later parts stale."""
+        now = _now_utc()
+        conn = self._connect()
+        try:
+            with conn:
+                prev = conn.execute(
+                    'SELECT status, translation FROM book_parts WHERE idx = ? AND part_idx = ?',
+                    (idx, part_idx),
+                ).fetchone()
+                changed_earlier = (
+                    prev is not None
+                    and prev['status'] == 'accepted'
+                    and prev['translation'] is not None
+                    and prev['translation'] != translation
+                )
+                conn.execute(
+                    "UPDATE book_parts SET status = 'accepted', translation = ?, updated_at = ? WHERE idx = ? AND part_idx = ?",
+                    (translation, now, idx, part_idx),
+                )
+                stale_marked = 0
+                if changed_earlier:
+                    cur = conn.execute(
+                        "UPDATE book_parts SET status = 'stale', updated_at = ? WHERE idx = ? AND part_idx > ? AND status = 'accepted'",
+                        (now, idx, part_idx),
+                    )
+                    stale_marked = cur.rowcount
+                rows = conn.execute(
+                    'SELECT part_idx, status, translation, sep FROM book_parts WHERE idx = ? ORDER BY part_idx ASC',
+                    (idx,),
+                ).fetchall()
+                total = len(rows)
+                done = sum(1 for r in rows if r['status'] == 'accepted' and r['translation'] is not None)
+                return {
+                    'done': done,
+                    'total': total,
+                    'all_accepted': total > 0 and done == total,
+                    'stale_marked': stale_marked,
+                }
+        finally:
+            conn.close()
+
+    def clear_book_parts(self, idx: int) -> None:
+        if not self.db_path.is_file():
+            return
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute('DELETE FROM book_parts WHERE idx = ?', (idx,))
+        finally:
+            conn.close()
+
+    def mark_record_review(
+        self,
+        *,
+        idx: int,
+        chunk: str,
+        output_rel: str,
+        orig_sha256: str,
+        reason: str,
+    ) -> None:
+        now = _now_utc()
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute(
+                    '''
+                    INSERT INTO records (
+                        idx, chunk, output_rel, status, translation, orig_sha256,
+                        attempts, last_error, warnings_json, updated_at
+                    ) VALUES (?, ?, ?, 'review', '', ?, 1, ?, '[]', ?)
+                    ON CONFLICT(idx) DO UPDATE SET
+                        status = CASE WHEN records.status = 'validated' THEN 'validated' ELSE 'review' END,
+                        last_error = CASE WHEN records.status = 'validated' THEN records.last_error ELSE excluded.last_error END,
+                        updated_at = excluded.updated_at
+                    ''',
+                    (idx, chunk, output_rel, orig_sha256, reason, now),
+                )
+        finally:
+            conn.close()
+
+    def get_review_records(self) -> dict[int, dict[str, Any]]:
+        if not self.db_path.is_file():
+            return {}
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT idx, chunk, output_rel, last_error, updated_at FROM records WHERE status = 'review'"
+            ).fetchall()
+            return {int(row['idx']): dict(row) for row in rows}
         finally:
             conn.close()

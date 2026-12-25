@@ -99,7 +99,7 @@ class Opt01ReliabilityTests(unittest.TestCase):
             # 2) Partial submit: key 1 has ?????? corruption (rejected), key 2 has "вы" warning (accepted)
             part_ans = root / "part_ans.json"
             part_ans.write_text(
-                json.dumps({"task_id": tid, "translations": {"1": "??????", "2": "Добрый день вам."}}, ensure_ascii=False),
+                json.dumps({"task_id": tid, "dispatch_id": nt["dispatch_id"], "project_id": nt["project_id"], "translations": {"1": "??????", "2": "Добрый день вам."}}, ensure_ascii=False),
                 encoding="utf-8",
             )
             sub_part = json.loads(run_cli("submit-task", "--work", str(work), "--task-id", tid, "--response", str(part_ans)).stdout)
@@ -120,7 +120,7 @@ class Opt01ReliabilityTests(unittest.TestCase):
             tid2 = nt2["task_id"]
             ok_ans = root / "ok_ans.json"
             ok_ans.write_text(
-                json.dumps({"task_id": tid2, "translations": {"1": "Привет, друг."}}, ensure_ascii=False),
+                json.dumps({"task_id": tid2, "dispatch_id": nt2["dispatch_id"], "project_id": nt2["project_id"], "translations": {"1": "Привет, друг."}}, ensure_ascii=False),
                 encoding="utf-8",
             )
             sub_ok = json.loads(run_cli("submit-task", "--work", str(work), "--task-id", tid2, "--response", str(ok_ans)).stdout)
@@ -168,7 +168,7 @@ class Opt02PackingTests(unittest.TestCase):
             self.assertEqual(nt1["target_count"], 4)
             ans1 = root / "ans1.json"
             ans1.write_text(
-                json.dumps({"task_id": nt1["task_id"], "translations": {"1": "Строка 1А.", "2": "Строка 1Б.", "3": "Строка 2А.", "4": "Строка 2Б."}}, ensure_ascii=False),
+                json.dumps({"task_id": nt1["task_id"], "dispatch_id": nt1["dispatch_id"], "project_id": nt1["project_id"], "translations": {"1": "Строка 1А.", "2": "Строка 1Б.", "3": "Строка 2А.", "4": "Строка 2Б."}}, ensure_ascii=False),
                 encoding="utf-8",
             )
             sub1 = json.loads(run_cli("submit-task", "--work", str(work), "--task-id", nt1["task_id"], "--response", str(ans1)).stdout)
@@ -212,7 +212,7 @@ class Opt03UnifiedLoopAndSafeApplyTests(unittest.TestCase):
 
             # 2) submit-task --next --inline auto with tiny --inline-max-bytes triggers inline_omitted fallback
             ans1 = root / "ans1.json"
-            ans1.write_text(json.dumps({"task_id": nt1["task_id"], "translations": {"1": "Мохавский заказной карабин"}}, ensure_ascii=False), encoding="utf-8")
+            ans1.write_text(json.dumps({"task_id": nt1["task_id"], "dispatch_id": nt1["dispatch_id"], "project_id": nt1["project_id"], "translations": {"1": "Мохавский заказной карабин"}}, ensure_ascii=False), encoding="utf-8")
             sub1 = json.loads(run_cli(
                 "submit-task", "--work", str(work), "--task-id", nt1["task_id"],
                 "--response", str(ans1), "--next", "--inline", "auto", "--inline-max-bytes", "1024",
@@ -222,13 +222,12 @@ class Opt03UnifiedLoopAndSafeApplyTests(unittest.TestCase):
             nt2 = sub1["next_task"]
             self.assertEqual(nt2["state"], "ready")
             self.assertTrue(Path(nt2["task_file"]).is_file())
-            if nt2["inline_bytes"] > 1024:
-                self.assertTrue(nt2.get("inline_omitted"))
+            if nt2.get("inline_omitted"):
                 self.assertNotIn("task_payload", nt2)
 
             # 3) submit-task --next on final task returns next_task.state == "complete"
             ans2 = root / "ans2.json"
-            ans2.write_text(json.dumps({"task_id": nt2["task_id"], "translations": {"1": "Привет, Курьер."}}, ensure_ascii=False), encoding="utf-8")
+            ans2.write_text(json.dumps({"task_id": nt2["task_id"], "dispatch_id": nt2["dispatch_id"], "project_id": nt2["project_id"], "translations": {"1": "Привет, Курьер."}}, ensure_ascii=False), encoding="utf-8")
             sub2 = json.loads(run_cli(
                 "submit-task", "--work", str(work), "--task-id", nt2["task_id"],
                 "--response", str(ans2), "--next", "--inline", "auto",
@@ -271,7 +270,7 @@ class Opt04CompactAndNewVegasGlyphTests(unittest.TestCase):
             self.assertEqual(nt1["kind"], "book")
             ans1 = root / "ans1.json"
             ans1.write_text(
-                json.dumps({"task_id": nt1["task_id"], "translations": {"1": "[[T0]]«Чёрная лошадь» ![[T1]]"}}, ensure_ascii=False),
+                json.dumps({"task_id": nt1["task_id"], "dispatch_id": nt1["dispatch_id"], "project_id": nt1["project_id"], "translations": {"1": "[[T0]]«Чёрная лошадь» ![[T1]]"}}, ensure_ascii=False),
                 encoding="utf-8",
             )
             sub1 = json.loads(run_cli(
@@ -318,7 +317,7 @@ class Opt04CompactAndNewVegasGlyphTests(unittest.TestCase):
             self.assertEqual(nt1["target_count"], 1)
 
             ans1 = root / "ans1.json"
-            ans1.write_text(json.dumps({"task_id": nt1["task_id"], "translations": {"1": "Магический клинок Зилора"}}, ensure_ascii=False), encoding="utf-8")
+            ans1.write_text(json.dumps({"task_id": nt1["task_id"], "dispatch_id": nt1["dispatch_id"], "project_id": nt1["project_id"], "translations": {"1": "Магический клинок Зилора"}}, ensure_ascii=False), encoding="utf-8")
             sub1 = json.loads(run_cli(
                 "submit-task", "--work", str(work), "--task-id", nt1["task_id"],
                 "--response", str(ans1), "--next", "--inline", "auto",

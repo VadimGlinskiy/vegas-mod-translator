@@ -3431,6 +3431,14 @@ def cmd_apply(args):
         expected_mod = manifest_data.get('mod_xml')
         if expected_mod and Path(expected_mod).resolve() != mod_path.resolve() and not args.force:
             sys.exit(f'ABORTED: {work_dir} was prepared for {expected_mod}, not {mod_path} (pass --force to override).')
+    if (work_dir / 'state' / 'project.sqlite').is_file() and (work_dir / 'output_registry.json').is_file():
+        from translator import agent_queue
+        from translator.state import ProjectState
+        _m, _reg, _esps = agent_queue._load_project_context(sys.modules[__name__], work_dir)
+        _rec = agent_queue.reconcile_completed_outputs(sys.modules[__name__], work_dir, _m, _reg, _esps, ProjectState(work_dir))
+        if _rec['conflicts']:
+            details = '; '.join(f"{c['output_rel']} (DB copy: {c['db_copy']})" for c in _rec['conflicts'])
+            sys.exit(f'ABORTED: output conflict between out/ and SQLite — resolve before assembly: {details}')
     esps, merged, audit_report = run_audit(work_dir)
     plan = manifest_data.get('translation_plan')
     if plan is not None:

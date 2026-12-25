@@ -19,7 +19,8 @@ python $TOOL next-task --work "<work>" --pack-scenes --inline auto
 # 3. Repeat until state == "complete" (or "review"/"blocked"):
 #    - If "task_payload" is present in stdout, translate directly; if "inline_omitted": true, read "task_file".
 #    - Write UTF-8 (no BOM) to "<work>\state\answers\<task_id>.json" (outside out\):
-#        {"task_id": "<task_id>", "translations": {"1": "...", "2": "..."}}
+#        {"task_id": "<task_id>", "dispatch_id": "<dispatch_id>", "project_id": "<project_id>", "translations": {"1": "...", "2": "..."}}
+#      (For split book parts also include "part_index": <N>; if a book cannot be safely split, return {"request_review": true, "reason": "..."})
 #    - Submit and immediately receive the next task in one call:
 python $TOOL submit-task --work "<work>" --task-id "<task_id>" --response "<work>\state\answers\<task_id>.json" --next --inline auto
 
