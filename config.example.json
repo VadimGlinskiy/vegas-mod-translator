@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "local": {
+      "base_url": "http://127.0.0.1:1234/v1",
+      "model": "auto",
+      "context_tokens": 8192,
+      "max_output_tokens": 3072,
+      "temperature": 0.2,
+      "parallel": 1,
+      "timeout_seconds": 300
+    },
+    "cloud": {
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-4.1-mini",
+      "api_key_env": "OPENAI_API_KEY",
+      "context_tokens": 128000,
+      "max_output_tokens": 4096,
+      "temperature": 0.2,
+      "parallel": 1,
+      "timeout_seconds": 120,
+      "pricing": {
+        "input": "0.40",
+        "cached_input": "0.10",
+        "output": "1.60",
+        "fee_per_request_usd": "0",
+        "date": "2026-12-25"
+      }
+    }
+  },
+  "budget": {
+    "allow_cloud": false,
+    "max_cost_usd": 0
+  },
+  "batch": {
+    "reserve_tokens": 512,
+    "max_rows": 32
+  },
+  "quality": {
+    "max_repair_attempts": 2,
+    "sample_percent": 5
+  },
+  "reuse": {
+    "templates": false,
+    "fuzzy_hints": false
+  },
+  "transport": "json"
+}
