@@ -17,7 +17,7 @@ from translator.book_split import (
     split_book_prose,
     tail_sentences,
 )
-from translator.state import ProjectState
+from translator.state import LeaseConflictError, ProjectState, TaskConflictError
 from translator.transport import (
     detect_transport_corruption,
     loads_strict_json,
@@ -1335,20 +1335,30 @@ def _issue_next_task(
                 )
                 saved_parts = state.get_book_parts(b_idx, b_sha)
 
-            # Pick first unaccepted part (pending or stale)
+            # B03: Pick first unaccepted part (pending or stale). Never silently restart part 0.
             cur_part = next((p for p in saved_parts if p['status'] != 'accepted'), None)
             if cur_part is None:
-                cur_part = saved_parts[0]
+                return _send_book_to_review('book_assembly_failed_unlocalized')
             p_idx = int(cur_part['part_idx'])
             total_parts = int(cur_part['total_parts'])
             b_meta = cur_part['book_meta']
 
             def _build_part_payload(tail_chars: int, head_chars: int) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
                 part_ctx: list[dict[str, Any]] = []
-                # Reuse existing plot_notes / 1c_refs without generating new summaries
+                # B02: Reuse existing plot_notes / 1c_book_ref bound to this book within budget
                 for crow in payload.get('context', []):
-                    if crow.get('role') in ('plot_notes', 'book_1c_ref'):
+                    if crow.get('role') == 'plot_notes':
                         part_ctx.append(crow)
+                    elif crow.get('role') in ('1c_book_ref', 'book_1c_ref'):
+                        if crow.get('for_target') in (None, '1'):
+                            ref_copy = dict(crow)
+                            ref_copy['role'] = '1c_book_ref'
+                            ru_1c = str(ref_copy.get('ru_1c') or '')
+                            max_ref_chars = max(200, min(800, int(final_in_budget * 0.45)))
+                            if len(ru_1c) > max_ref_chars:
+                                ref_copy['ru_1c'] = ru_1c[:max_ref_chars]
+                                ref_copy['truncated'] = True
+                            part_ctx.append(ref_copy)
                 if p_idx > 0 and tail_chars > 0:
                     prev_p = saved_parts[p_idx - 1]
                     prev_orig_tail = tail_sentences(prev_p['masked'], count=2, max_chars=tail_chars)
@@ -1448,18 +1458,35 @@ def _issue_next_task(
     task_file = state.tasks_dir / f'{task_id}.json'
 
     tool._write_json_atomic(task_file, payload)
-    state.create_task(
-        task_id=task_id,
-        kind=next_unit['kind'],
-        chunk=next_unit['chunk'],
-        output_rel=next_unit['output_rel'],
-        task_file=str(task_file),
-        source_xml_sha256=manifest['source_xml_sha256'],
-        key_map=key_map,
-        dispatch_id=dispatch_id,
-        worker_id=worker_id,
-        lease_seconds=lease_seconds,
-    )
+    try:
+        state.create_task(
+            task_id=task_id,
+            kind=next_unit['kind'],
+            chunk=next_unit['chunk'],
+            output_rel=next_unit['output_rel'],
+            task_file=str(task_file),
+            source_xml_sha256=manifest['source_xml_sha256'],
+            key_map=key_map,
+            dispatch_id=dispatch_id,
+            worker_id=worker_id,
+            lease_seconds=lease_seconds,
+        )
+    except TaskConflictError:
+        try:
+            task_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {
+            'schema_version': 2,
+            'state': 'busy',
+            'worker_id': worker_id,
+            'stop_reason': 'all_current_stage_tasks_leased',
+            'active_workers': state.get_active_worker_tasks(),
+            'next_action': {
+                'action': 'wait',
+                'reason': 'all_current_stage_tasks_leased',
+            },
+        }
     resp = {
         'schema_version': 2,
         'state': 'ready',
@@ -1875,6 +1902,8 @@ def cmd_submit_task(tool, args) -> None:
     normalized_count = 0
     part_accepted_count = 0
     book_part_progress: dict[str, Any] | None = None
+    book_part_accepts: list[dict[str, Any]] = []
+    clear_book_indices: list[int] = []
 
     for short_key, value in raw_response.items():
         meta = key_map[short_key]
@@ -1932,21 +1961,41 @@ def cmd_submit_task(tool, args) -> None:
                 rejected_details[short_key] = [corruption]
                 continue
 
-            part_prog = state.accept_book_part(idx=idx, part_idx=p_idx, translation=norm_val)
+            # B01/W02: Simulate acceptance in memory; commit book_parts + final record + task close atomically!
+            existing_parts = state.get_book_parts(idx, meta['orig_sha256'])
+            part_map = {int(p['part_idx']): dict(p) for p in existing_parts}
+            if p_idx in part_map:
+                part_map[p_idx]['status'] = 'accepted'
+                part_map[p_idx]['translation'] = norm_val
+            ordered_parts = [part_map[k] for k in sorted(part_map)]
+            total_p = len(ordered_parts)
+            done_p = sum(1 for p in ordered_parts if p['status'] == 'accepted' and p['translation'] is not None)
+            all_acc = total_p > 0 and done_p == total_p
+            part_prog = {'done': done_p, 'total': total_p, 'all_accepted': all_acc, 'stale_marked': 0}
+
             if was_norm:
                 normalized_count += 1
-            if not part_prog['all_accepted']:
+            book_part_accepts.append({'idx': idx, 'part_idx': p_idx, 'translation': norm_val})
+            if not all_acc:
                 # Part accepted; book not complete yet — close this part task and issue next part.
                 part_accepted_count += 1
                 book_part_progress = part_prog
                 continue
 
             # All parts accepted -> reassemble full book and run full-record validation!
-            fresh_parts = state.get_book_parts(idx, meta['orig_sha256'])
-            full_masked = ''.join((p['translation'] or '') + p['sep'] for p in fresh_parts)
-            all_markers = fresh_parts[0]['all_markers']
+            full_masked = ''.join((p['translation'] or '') + p['sep'] for p in ordered_parts)
+            all_markers = ordered_parts[0]['all_markers']
             restored_full, full_marker_errors = restore_text(full_masked, all_markers, original_text=orig_now)
             if full_marker_errors or restored_full is None:
+                # B03: preserve accepted parts and route unlocalized assembly error to review
+                state.mark_record_review(
+                    idx=idx,
+                    chunk=meta['chunk'],
+                    output_rel=meta['output_rel'],
+                    orig_sha256=meta['orig_sha256'],
+                    reason=f"book_assembly_marker_error:{','.join(full_marker_errors)[:120]}",
+                )
+                _append_review_jsonl(work_dir, idx, esps[idx], meta['chunk'], 'book_assembly_marker_error')
                 rejected[idx] = {
                     'chunk': meta['chunk'],
                     'output_rel': meta['output_rel'],
@@ -1958,6 +2007,15 @@ def cmd_submit_task(tool, args) -> None:
                 continue
             rec_errors, rec_warnings = tool._validate_record_translation(esps[idx], restored_full)
             if rec_errors:
+                # B03: preserve accepted parts and route unlocalized validation error to review
+                state.mark_record_review(
+                    idx=idx,
+                    chunk=meta['chunk'],
+                    output_rel=meta['output_rel'],
+                    orig_sha256=meta['orig_sha256'],
+                    reason=f"book_assembly_validation_error:{','.join(rec_errors)[:120]}",
+                )
+                _append_review_jsonl(work_dir, idx, esps[idx], meta['chunk'], 'book_assembly_validation_error')
                 rejected[idx] = {
                     'chunk': meta['chunk'],
                     'output_rel': meta['output_rel'],
@@ -1967,7 +2025,7 @@ def cmd_submit_task(tool, args) -> None:
                 }
                 rejected_details[short_key] = rec_errors
                 continue
-            state.clear_book_parts(idx)
+            clear_book_indices.append(idx)
             book_part_progress = part_prog
             accepted[idx] = {
                 'chunk': meta['chunk'],
@@ -2036,13 +2094,38 @@ def cmd_submit_task(tool, args) -> None:
 
     missing_keys = [k for k in key_map if k not in raw_response]
     close_task = ((len(accepted) + part_accepted_count) == len(key_map)) and not rejected and not missing_keys
-    state.record_task_submission(
-        task_id=args.task_id,
-        accepted=accepted,
-        rejected=rejected,
-        close_task=close_task,
-        response_sha256=canonical_sha,
-    )
+    try:
+        sub_status = state.record_task_submission(
+            task_id=args.task_id,
+            accepted=accepted,
+            rejected=rejected,
+            close_task=close_task,
+            response_sha256=canonical_sha,
+            expected_worker_id=task.get('worker_id') or 'default',
+            expected_dispatch_id=task.get('dispatch_id'),
+            book_part_accepts=book_part_accepts,
+            clear_book_indices=clear_book_indices,
+        )
+    except LeaseConflictError as ex:
+        tool._modern_fail(3, f'STALE RESPONSE: {ex}')
+
+    if sub_status == 'replay_closed':
+        published, conflict = _ensure_derived_outputs(tool, work_dir, manifest, registry, esps, state, output_rel)
+        snapshot = build_progress_snapshot(tool, work_dir, loaded=loaded)
+        res_closed: dict[str, Any] = {
+            'schema_version': 1,
+            'task_id': args.task_id,
+            'status': 'already_closed',
+            'accepted': 0,
+            'already_accepted': len(key_map),
+            'rejected': 0,
+            'output_published': published,
+            'next_action': snapshot['next_action'],
+        }
+        if conflict is not None:
+            res_closed['conflict'] = conflict
+        _emit_submit_result(res_closed)
+        return
 
     published, conflict = _ensure_derived_outputs(tool, work_dir, manifest, registry, esps, state, output_rel)
 

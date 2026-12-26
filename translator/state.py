@@ -20,6 +20,14 @@ def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
+class TaskConflictError(RuntimeError):
+    """Raised when another active worker already holds one or more requested indices (W01)."""
+
+
+class LeaseConflictError(RuntimeError):
+    """Raised when a late/stale worker attempts to submit after lease expiry or owner change (W02)."""
+
+
 class ProjectState:
     """SQLite-backed state store under `<work>/state/project.sqlite`."""
 
@@ -243,9 +251,34 @@ class ProjectState:
         lease_seconds: int = 1800,
     ) -> None:
         conn = self._connect()
-        lease_until = time.time() + max(1, int(lease_seconds)) if lease_seconds > 0 else None
+        now_ts = time.time()
+        lease_until = now_ts + max(1, int(lease_seconds)) if lease_seconds > 0 else None
+        requested_indices = {int(v['idx']) for v in key_map.values() if isinstance(v, dict) and 'idx' in v}
         try:
             conn.execute('BEGIN IMMEDIATE')
+            # W01: expire stale leases and re-check overlap atomically before inserting
+            conn.execute(
+                "UPDATE tasks SET status = 'expired', closed_at = ? "
+                "WHERE status = 'open' AND lease_until IS NOT NULL AND lease_until < ?",
+                (_now_utc(), now_ts),
+            )
+            open_rows = conn.execute(
+                "SELECT task_id, worker_id, key_map_json FROM tasks "
+                "WHERE status = 'open' AND COALESCE(worker_id, 'default') != ?",
+                (worker_id,),
+            ).fetchall()
+            for row in open_rows:
+                try:
+                    km = json.loads(row['key_map_json'])
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(km, dict):
+                    taken = {int(v['idx']) for v in km.values() if isinstance(v, dict) and 'idx' in v}
+                    overlap = requested_indices & taken
+                    if overlap:
+                        raise TaskConflictError(
+                            f'Indices {sorted(overlap)[:5]} already leased by worker {row["worker_id"]!r} (task {row["task_id"]})'
+                        )
             conn.execute(
                 '''
                 INSERT INTO tasks (
@@ -322,71 +355,144 @@ class ProjectState:
         rejected: dict[int, dict[str, Any]],
         close_task: bool,
         response_sha256: str,
-    ) -> None:
+        expected_worker_id: str | None = None,
+        expected_dispatch_id: str | None = None,
+        book_part_accepts: list[dict[str, Any]] | None = None,
+        clear_book_indices: list[int] | None = None,
+    ) -> str:
         now = _now_utc()
+        now_ts = time.time()
         conn = self._connect()
         try:
-            with conn:
-                for idx, item in accepted.items():
+            conn.execute('BEGIN IMMEDIATE')
+            task_row = conn.execute(
+                'SELECT status, response_sha256, worker_id, dispatch_id, lease_until FROM tasks WHERE task_id = ?',
+                (task_id,),
+            ).fetchone()
+            if task_row is None:
+                # Synthetic callers (local/cloud pipeline, legacy migration) do not pass worker/dispatch guards.
+                if expected_worker_id is not None or expected_dispatch_id is not None:
+                    raise LeaseConflictError(f'Unknown task_id {task_id!r}')
+            else:
+                t_status = str(task_row['status'] or '')
+                if t_status == 'closed':
+                    if task_row['response_sha256'] == response_sha256:
+                        conn.rollback()
+                        return 'replay_closed'
+                    raise LeaseConflictError(f'Task {task_id!r} is already closed with a different response')
+                if t_status == 'expired':
+                    raise LeaseConflictError(f'Lease expired for task {task_id!r}')
+                if task_row['lease_until'] is not None and float(task_row['lease_until']) < now_ts:
                     conn.execute(
-                        '''
-                        INSERT INTO records (
-                            idx, chunk, output_rel, status, translation, orig_sha256,
-                            attempts, last_error, warnings_json, updated_at
-                        ) VALUES (?, ?, ?, 'validated', ?, ?, 1, NULL, ?, ?)
-                        ON CONFLICT(idx) DO UPDATE SET
-                            status = 'validated',
-                            translation = CASE WHEN records.status = 'validated' THEN records.translation ELSE excluded.translation END,
-                            orig_sha256 = CASE WHEN records.status = 'validated' THEN records.orig_sha256 ELSE excluded.orig_sha256 END,
-                            attempts = records.attempts + 1,
-                            last_error = NULL,
-                            warnings_json = CASE WHEN records.status = 'validated' THEN records.warnings_json ELSE excluded.warnings_json END,
-                            updated_at = excluded.updated_at
-                        ''',
-                        (
-                            idx,
-                            item['chunk'],
-                            item['output_rel'],
-                            item['translation'],
-                            item['orig_sha256'],
-                            json.dumps(item.get('warnings', []), ensure_ascii=False),
-                            now,
-                        ),
+                        "UPDATE tasks SET status = 'expired', closed_at = ? WHERE task_id = ? AND status = 'open'",
+                        (now, task_id),
                     )
-                for idx, item in rejected.items():
+                    conn.commit()
+                    raise LeaseConflictError(f'Lease expired for task {task_id!r}')
+                if expected_worker_id is not None and (task_row['worker_id'] or 'default') != expected_worker_id:
+                    raise LeaseConflictError(
+                        f'Owner mismatch for task {task_id!r}: expected {task_row["worker_id"]!r}, got {expected_worker_id!r}'
+                    )
+                if expected_dispatch_id is not None and task_row['dispatch_id'] is not None and task_row['dispatch_id'] != expected_dispatch_id:
+                    raise LeaseConflictError(
+                        f'Dispatch mismatch for task {task_id!r}: expected {task_row["dispatch_id"]!r}, got {expected_dispatch_id!r}'
+                    )
+
+            # B01: Accept book parts in the SAME transaction as final record & task closure
+            for bp in book_part_accepts or []:
+                b_idx = int(bp['idx'])
+                p_idx = int(bp['part_idx'])
+                tr = str(bp['translation'])
+                prev = conn.execute(
+                    'SELECT status, translation FROM book_parts WHERE idx = ? AND part_idx = ?',
+                    (b_idx, p_idx),
+                ).fetchone()
+                changed_earlier = (
+                    prev is not None
+                    and prev['status'] == 'accepted'
+                    and prev['translation'] is not None
+                    and prev['translation'] != tr
+                )
+                conn.execute(
+                    "UPDATE book_parts SET status = 'accepted', translation = ?, updated_at = ? WHERE idx = ? AND part_idx = ?",
+                    (tr, now, b_idx, p_idx),
+                )
+                if changed_earlier:
                     conn.execute(
-                        '''
-                        INSERT INTO records (
-                            idx, chunk, output_rel, status, translation, orig_sha256,
-                            attempts, last_error, warnings_json, updated_at
-                        ) VALUES (?, ?, ?, 'retry', ?, ?, 1, ?, '[]', ?)
-                        ON CONFLICT(idx) DO UPDATE SET
-                            status = CASE WHEN records.status = 'validated' THEN 'validated' ELSE 'retry' END,
-                            translation = CASE WHEN records.status = 'validated' THEN records.translation ELSE excluded.translation END,
-                            attempts = records.attempts + 1,
-                            last_error = CASE WHEN records.status = 'validated' THEN records.last_error ELSE excluded.last_error END,
-                            updated_at = excluded.updated_at
-                        ''',
-                        (
-                            idx,
-                            item['chunk'],
-                            item['output_rel'],
-                            item.get('translation', ''),
-                            item['orig_sha256'],
-                            item['error'],
-                            now,
-                        ),
+                        "UPDATE book_parts SET status = 'stale', updated_at = ? WHERE idx = ? AND part_idx > ? AND status = 'accepted'",
+                        (now, b_idx, p_idx),
                     )
-                if close_task:
-                    conn.execute(
-                        "UPDATE tasks SET status = 'closed', response_sha256 = ?, closed_at = ? WHERE task_id = ?",
-                        (response_sha256, now, task_id),
-                    )
-                else:
-                    conn.execute(
-                        "UPDATE tasks SET status = 'partial', response_sha256 = ?, closed_at = ? WHERE task_id = ?",
-                        (response_sha256, now, task_id),
-                    )
+
+            for idx, item in accepted.items():
+                conn.execute(
+                    '''
+                    INSERT INTO records (
+                        idx, chunk, output_rel, status, translation, orig_sha256,
+                        attempts, last_error, warnings_json, updated_at
+                    ) VALUES (?, ?, ?, 'validated', ?, ?, 1, NULL, ?, ?)
+                    ON CONFLICT(idx) DO UPDATE SET
+                        status = 'validated',
+                        translation = CASE WHEN records.status = 'validated' THEN records.translation ELSE excluded.translation END,
+                        orig_sha256 = CASE WHEN records.status = 'validated' THEN records.orig_sha256 ELSE excluded.orig_sha256 END,
+                        attempts = records.attempts + 1,
+                        last_error = NULL,
+                        warnings_json = CASE WHEN records.status = 'validated' THEN records.warnings_json ELSE excluded.warnings_json END,
+                        updated_at = excluded.updated_at
+                    ''',
+                    (
+                        idx,
+                        item['chunk'],
+                        item['output_rel'],
+                        item['translation'],
+                        item['orig_sha256'],
+                        json.dumps(item.get('warnings', []), ensure_ascii=False),
+                        now,
+                    ),
+                )
+            for idx, item in rejected.items():
+                conn.execute(
+                    '''
+                    INSERT INTO records (
+                        idx, chunk, output_rel, status, translation, orig_sha256,
+                        attempts, last_error, warnings_json, updated_at
+                    ) VALUES (?, ?, ?, 'retry', ?, ?, 1, ?, '[]', ?)
+                    ON CONFLICT(idx) DO UPDATE SET
+                        status = CASE WHEN records.status = 'validated' THEN 'validated' ELSE 'retry' END,
+                        translation = CASE WHEN records.status = 'validated' THEN records.translation ELSE excluded.translation END,
+                        attempts = records.attempts + 1,
+                        last_error = CASE WHEN records.status = 'validated' THEN records.last_error ELSE excluded.last_error END,
+                        updated_at = excluded.updated_at
+                    ''',
+                    (
+                        idx,
+                        item['chunk'],
+                        item['output_rel'],
+                        item.get('translation', ''),
+                        item['orig_sha256'],
+                        item['error'],
+                        now,
+                    ),
+                )
+
+            # B01: Clear book parts ONLY inside this same transaction AFTER validated record insert
+            for b_idx in clear_book_indices or []:
+                conn.execute('DELETE FROM book_parts WHERE idx = ?', (int(b_idx),))
+
+            if close_task:
+                conn.execute(
+                    "UPDATE tasks SET status = 'closed', response_sha256 = ?, closed_at = ? WHERE task_id = ?",
+                    (response_sha256, now, task_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE tasks SET status = 'partial', response_sha256 = ?, closed_at = ? WHERE task_id = ?",
+                    (response_sha256, now, task_id),
+                )
+            conn.commit()
+            return 'closed' if close_task else 'partial'
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
