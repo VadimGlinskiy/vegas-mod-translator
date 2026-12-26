@@ -2,7 +2,7 @@
 
 Перевод модов для **Fallout: New Vegas** с английского на русский. Экспортируйте мод в XML через ESP-ESM Translator, передайте файл агенту и импортируйте переведённую копию обратно.
 
-**[Инструкция для агента](SKILL.md)** · [Настройки локальной модели](config.example.json) · [Проверка перевода](https://github.com/VadimGlinskiy/mod-translation-qa)
+**[Инструкция для агента](SKILL.md)** · [Настройки модели](config.example.json) ([описание](docs/CONFIG.md)) · [Проверка перевода](https://github.com/VadimGlinskiy/mod-translation-qa)
 
 ## Первый перевод
 
@@ -175,6 +175,22 @@ python eet_tool.py apply "Mod_v2.xml" --work "work\v2" --output "Mod_v2_ru.xml"
 ```
 
 Замените `python eet_tool.py` в командах выше на `.\dist\vegas-translate\vegas-translate.exe`. Рядом с исполняемым файлом должны лежать папки `_internal` и `data`.
+
+</details>
+
+<details>
+<summary>Где что лежит</summary>
+
+| Путь | Что это |
+|---|---|
+| `eet_tool.py` | Точка входа CLI (`prepare`, `progress`, `next-task`, `submit-task`, `update-preview`, `update`, `audit`, `apply`). |
+| `translator/` | Ядро: очередь и аренда воркеров (`agent_queue.py`), состояние SQLite (`state.py`), маркеры (`transport.py`), нарезка книг (`book_split.py`), обновление версий (`mod_update.py`), провайдеры и цены (`providers.py`, `cost.py`). |
+| `data/` | База официального перевода (`BDD_*.xml.gz` → `bdd.sqlite`) и память переводов (`tm.sqlite`). |
+| `config.example.json` + [docs/CONFIG.md](docs/CONFIG.md) | Шаблон настроек для локальной/облачной модели и описание всех полей. |
+| `SKILL.md` | Короткая инструкция для агента (правила игры, формат ответов, команды). |
+| `work\<ИмяМода>\` | Рабочая папка конкретного мода: `orig_backup.xml` (копия исходника), `manifest.json`, `output_registry.json`, `chunks\`, `out\`, `state\project.sqlite`, при обновлении — `update_report.json` и `update_conflicts.json`. |
+| `packaging/` | Скрипты portable-сборки для Windows (`build_windows.ps1`). |
+| `tests/` | Автотесты (`python -m unittest discover -s tests`). |
 
 </details>
 
