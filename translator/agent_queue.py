@@ -727,14 +727,18 @@ def _pack_next_batch(
             return selected, context_rows
 
     # Flat stage packing (entity, script, quest, book, status_review, manual)
+    # Short TERM/NOTE/book snippets (<= 400 chars) pack up to 50 per batch instead of stalling at book=4.
+    short_book_limit = 50 if (unit['kind'] == 'book' and limit_rows == DEFAULT_MAX_ROWS_BY_KIND['book']) else limit_rows
     selected = []
     used_in = used_out = 0
     for idx in remaining:
         text = esps[idx].findtext('ORIGINAL') or ''
+        is_short_entry = len(text) <= 400
+        eff_limit = short_book_limit if (unit['kind'] == 'book' and is_short_entry and all(len(esps[s].findtext('ORIGINAL') or '') <= 400 for s in selected)) else limit_rows
         _, high_in = tool._token_bounds(text)
         row_in = high_in + 12
         row_out = tool._output_token_estimate(text, upper=True)
-        if selected and (len(selected) >= limit_rows or used_in + row_in > capacity or used_out + row_out > eff_out):
+        if selected and (len(selected) >= eff_limit or used_in + row_in > capacity or used_out + row_out > eff_out):
             break
         selected.append(idx)
         used_in += row_in
