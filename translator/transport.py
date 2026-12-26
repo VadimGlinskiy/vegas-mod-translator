@@ -10,7 +10,13 @@ from typing import Any
 # - Percent escape (%%) before printf-style format specifiers (%s, %d, %.0f, %+2.1f, etc.)
 # - Named Oblivion/EET4 placeholders (%PCName, %PCRank, etc.)
 _PROTECTED_PATTERNS = re.compile(
-    r'(?P<tag><[^>]+>)'
+    r'(?P<tag>(?i:'
+    r'</[A-Za-z][A-Za-z0-9:_-]*\s*>'
+    r'|<[A-Za-z][A-Za-z0-9:_-]*\s+[^>]+>'
+    r'|<[A-Za-z][A-Za-z0-9:_-]*=[^>]+>'
+    r'|<[A-Za-z][A-Za-z0-9:_-]*\s*/>'
+    r'|<(?:br|hr|p|b|i|u|s|em|strong|div|span|font|img|a|h[1-6]|ul|ol|li|center|left|right|table|tr|td|th|small|big|sup|sub|pre|code|pagebreak|mag|dur|area|val|name|token)\s*>'
+    r'))'
     r'|(?P<pct>%%)'
     r'|(?P<fmt>%[-+0 #]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?[diuoxXfFeEgGcsp])'
     r'|(?P<named>%[A-Za-z_][A-Za-z0-9_]*)'
