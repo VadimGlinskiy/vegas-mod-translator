@@ -3583,6 +3583,197 @@ def cmd_apply(args):
     print(f'SUCCESS: Wrote {target_path} ({len(out_bytes):,} bytes, updated {updated} entries -> STATUS={target_status}, BOM={has_bom})')
 
 
+# ============================================================================
+# P2: Mod version update (U04 update-preview, U05 update)
+# ============================================================================
+def _make_eet_update_validator(esps: list):
+    def _validate(rec, candidate: str) -> list[str]:
+        errs, _warns = _validate_record_translation(esps[rec.idx], candidate)
+        return errs
+    return _validate
+
+
+def _summarize_version_diff(diff, carry, prev_meta: dict, new_path: Path, new_sha: str) -> dict:
+    return {
+        'schema_version': 1,
+        'previous': prev_meta,
+        'new_mod_xml': str(new_path.resolve()),
+        'new_source_xml_sha256': new_sha,
+        'counts': {
+            'unchanged': len(diff.unchanged),
+            'changed': len(diff.changed),
+            'new': len(diff.new),
+            'removed': len(diff.removed),
+            'ambiguous': len(diff.ambiguous),
+            'carry_over_applied': len(carry.applied),
+            'carry_over_conflicts': len(carry.conflicts),
+            'carry_over_rejected': len(carry.rejected_validation),
+            'remaining_queue': len(carry.remaining_queue_indices),
+        },
+        'unchanged_indices': [new_r.idx for _old_r, new_r in diff.unchanged],
+        'changed': [
+            {'old_idx': old_r.idx, 'new_idx': new_r.idx, 'identity': list(new_r.identity_key()), 'reason': reason}
+            for old_r, new_r, reason in diff.changed
+        ],
+        'new_indices': [r.idx for r in diff.new],
+        'removed': [
+            {'old_idx': r.idx, 'identity': list(r.identity_key())}
+            for r in diff.removed
+        ],
+        'ambiguous_indices': [r.idx for r in diff.ambiguous],
+        'conflicts': carry.conflicts,
+        'rejected_validation': carry.rejected_validation,
+    }
+
+
+def cmd_update_preview(args):
+    from translator.mod_update import (
+        carry_over_translations,
+        diff_mod_versions,
+        extract_mod_records_from_esps,
+        load_previous_work_snapshot,
+    )
+
+    new_path = Path(args.mod_xml)
+    if not new_path.is_file():
+        _modern_fail(2, f'ARGUMENT ERROR: new XML file not found: {new_path}')
+    prev_dir = Path(args.previous_work)
+    try:
+        _prev_manifest, old_records, prev_meta = load_previous_work_snapshot(prev_dir)
+    except ValueError as ex:
+        _modern_fail(6, str(ex))
+
+    new_sha = _sha256_file(new_path)
+    try:
+        new_esps = ET.parse(new_path).getroot().findall('ESP')
+    except (OSError, ET.ParseError) as ex:
+        _modern_fail(3, f'Cannot parse new XML {new_path}: {ex}')
+
+    new_records = extract_mod_records_from_esps(new_esps, source_label=str(new_path.resolve()))
+    diff = diff_mod_versions(old_records, new_records)
+    carry = carry_over_translations(
+        diff,
+        validator=_make_eet_update_validator(new_esps),
+        forbid_yo=True,
+        encoding='cp1251',
+    )
+    report = _summarize_version_diff(diff, carry, prev_meta, new_path, new_sha)
+    if getattr(args, 'report', None):
+        _write_json_atomic(Path(args.report), report)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+def cmd_update(args):
+    from translator.mod_update import (
+        carry_over_translations,
+        diff_mod_versions,
+        extract_mod_records_from_esps,
+        load_previous_work_snapshot,
+    )
+
+    new_path = Path(args.mod_xml).resolve()
+    if not new_path.is_file():
+        _modern_fail(2, f'ARGUMENT ERROR: new XML file not found: {new_path}')
+    prev_dir = Path(args.previous_work).resolve()
+    work_dir = Path(args.work).resolve()
+    if prev_dir == work_dir:
+        _modern_fail(2, 'ARGUMENT ERROR: --previous-work and --work must be different directories.')
+
+    try:
+        _prev_manifest, old_records, prev_meta = load_previous_work_snapshot(prev_dir)
+    except ValueError as ex:
+        _modern_fail(6, str(ex))
+
+    new_sha = _sha256_file(new_path)
+    manifest_path = work_dir / 'manifest.json'
+    if manifest_path.is_file():
+        try:
+            existing_manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as ex:
+            _modern_fail(6, f'INCOMPATIBLE WORK: cannot read target manifest {manifest_path}: {ex}')
+        if existing_manifest.get('source_xml_sha256') != new_sha:
+            _modern_fail(6, 'INCOMPATIBLE WORK: target --work was prepared for a different XML.')
+    else:
+        prep_args = argparse.Namespace(
+            mod_xml=str(new_path),
+            work=str(work_dir),
+            db=getattr(args, 'db', str(DEFAULT_DB)),
+            tm=getattr(args, 'tm', None),
+            chunk_words=getattr(args, 'chunk_words', 8000),
+            only=getattr(args, 'only', None),
+            force=False,
+        )
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_prepare(prep_args)
+
+    backup_path = work_dir / 'orig_backup.xml'
+    new_esps = ET.parse(backup_path).getroot().findall('ESP')
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    registry = _read_output_registry(work_dir)
+    if registry is None:
+        _modern_fail(6, f'INCOMPATIBLE WORK: output registry missing from {work_dir}')
+
+    # Collect existing translations already present in work_dir/out/ so update NEVER overwrites them
+    existing_out: dict[int, str] = {}
+    out_dir = work_dir / 'out'
+    if out_dir.is_dir():
+        for p in sorted(out_dir.glob('*.json')):
+            if p.name == '_update_auto.json':
+                continue
+            try:
+                raw = json.loads(p.read_text(encoding='utf-8'))
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if not isinstance(raw, dict):
+                continue
+            for k, v in raw.items():
+                if str(k).isdecimal() and isinstance(v, str) and v.strip():
+                    existing_out[int(k)] = v
+
+    new_records = extract_mod_records_from_esps(
+        new_esps,
+        translations_by_idx=existing_out,
+        source_label=str(new_path),
+    )
+    diff = diff_mod_versions(old_records, new_records)
+    carry = carry_over_translations(
+        diff,
+        validator=_make_eet_update_validator(new_esps),
+        forbid_yo=True,
+        encoding='cp1251',
+    )
+
+    update_auto_path = out_dir / '_update_auto.json'
+    update_map = {str(idx): text for idx, text in sorted(carry.applied.items())}
+    _write_json_atomic(update_auto_path, update_map)
+
+    registry.setdefault('outputs', {})['out/_update_auto.json'] = {
+        'kind': 'update_auto',
+        'expected_indices': sorted(carry.applied.keys()),
+        'required': True,
+        'allow_partial': True,
+    }
+    registry_path = work_dir / 'output_registry.json'
+    _write_json_atomic(registry_path, registry)
+    manifest['output_registry'] = {
+        'path': registry_path.name,
+        'sha256': _sha256_file(registry_path),
+    }
+
+    report = _summarize_version_diff(diff, carry, prev_meta, new_path, new_sha)
+    manifest['update'] = {
+        'previous_work': str(prev_dir),
+        'previous_source_xml_sha256': prev_meta['previous_source_xml_sha256'],
+        'applied_count': len(carry.applied),
+        'conflicts_count': len(carry.conflicts),
+        'rejected_count': len(carry.rejected_validation),
+    }
+    _write_json_atomic(manifest_path, manifest)
+    _write_json_atomic(work_dir / 'update_report.json', report)
+    _write_json_atomic(work_dir / 'update_conflicts.json', {'conflicts': carry.conflicts, 'rejected': carry.rejected_validation})
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
 def main():
     p = argparse.ArgumentParser(
         description=f'Token-efficient {GAME_TITLE} mod translation toolkit (EET4 XML)',
@@ -3682,6 +3873,20 @@ def main():
     bscore.add_argument('--time-a', type=float, default=None)
     bscore.add_argument('--time-b', type=float, default=None)
 
+    upd_prev = sub.add_parser('update-preview', help='read-only diff preview of new mod XML against previous work dir (U04)')
+    upd_prev.add_argument('mod_xml')
+    upd_prev.add_argument('--previous-work', required=True)
+    upd_prev.add_argument('--report', default=None, help='optional JSON report output path')
+
+    upd = sub.add_parser('update', help='prepare/resume new work dir and carry over validated unchanged translations (U05)')
+    upd.add_argument('mod_xml')
+    upd.add_argument('--previous-work', required=True)
+    upd.add_argument('--work', required=True)
+    upd.add_argument('--db', default=str(DEFAULT_DB))
+    upd.add_argument('--tm', default=None)
+    upd.add_argument('--chunk-words', type=int, default=8000)
+    upd.add_argument('--only', default=None)
+
     p4 = sub.add_parser('build-glossary')
     p4.add_argument('--work', required=True)
 
@@ -3729,6 +3934,8 @@ def main():
         'import-review': cmd_import_review,
         'blind-sample': cmd_blind_sample,
         'blind-score': cmd_blind_score,
+        'update-preview': cmd_update_preview,
+        'update': cmd_update,
         'build-glossary': cmd_build_glossary,
         'slice-glossary': cmd_slice_glossary,
         'slice-all': cmd_slice_all,
@@ -3737,7 +3944,7 @@ def main():
         'audit': cmd_audit,
         'apply': cmd_apply,
     }
-    modern = args.cmd in ('estimate', 'translate', 'progress', 'next-task', 'submit-task', 'export-review', 'import-review', 'blind-sample', 'blind-score') or (args.cmd == 'apply' and bool(args.output))
+    modern = args.cmd in ('estimate', 'translate', 'progress', 'next-task', 'submit-task', 'export-review', 'import-review', 'blind-sample', 'blind-score', 'update-preview', 'update') or (args.cmd == 'apply' and bool(args.output))
     try:
         handlers[args.cmd](args)
     except SystemExit as ex:

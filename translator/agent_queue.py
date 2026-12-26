@@ -138,6 +138,7 @@ def _auto_migrate_legacy_work(tool, work_dir: Path, manifest: dict, esps: list) 
 
     bdd_indices = _keys_from_out_json('out/_bdd_auto.json')
     tm_indices = _keys_from_out_json('out/_tm_auto.json')
+    update_indices = _keys_from_out_json('out/_update_auto.json')
 
     outputs: dict[str, dict[str, Any]] = {
         'out/_bdd_auto.json': {'kind': 'bdd_auto', 'expected_indices': bdd_indices, 'required': True, 'allow_partial': True},
@@ -145,8 +146,10 @@ def _auto_migrate_legacy_work(tool, work_dir: Path, manifest: dict, esps: list) 
         'out/status_fixes.json': {'kind': 'status_fixes', 'expected_indices': status_indices, 'required': False, 'allow_partial': True},
         'out/manual.json': {'kind': 'manual', 'expected_indices': [], 'required': False, 'allow_partial': True},
     }
+    if update_indices or (work_dir / 'out' / '_update_auto.json').is_file():
+        outputs['out/_update_auto.json'] = {'kind': 'update_auto', 'expected_indices': update_indices, 'required': True, 'allow_partial': True}
 
-    all_required: set[int] = set(bdd_indices) | set(tm_indices) | set(status_indices)
+    all_required: set[int] = set(bdd_indices) | set(tm_indices) | set(update_indices) | set(status_indices)
     for chunk_name, chunk_info in manifest.get('chunks', {}).items():
         if not isinstance(chunk_info, dict):
             continue
@@ -190,7 +193,7 @@ def _auto_migrate_legacy_work(tool, work_dir: Path, manifest: dict, esps: list) 
     state.init_schema(source_xml_sha256=source_sha, mod_xml=mod_xml_str, total_esps=len(esps))
     seeded: dict[int, dict[str, Any]] = {}
     for rel, spec in outputs.items():
-        if rel in ('out/_bdd_auto.json', 'out/_tm_auto.json'):
+        if rel in ('out/_bdd_auto.json', 'out/_tm_auto.json', 'out/_update_auto.json'):
             continue
         p = work_dir / Path(rel)
         if not p.is_file():

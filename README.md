@@ -139,3 +139,28 @@ A/B-тест в двух пустых сессиях на **`More Legion Quests_
 ---
 
 [Oblivion](https://github.com/VadimGlinskiy/oblivion-mod-translator) · [Morrowind](https://github.com/VadimGlinskiy/morrowind-mod-translator) · [Skyrim](https://github.com/VadimGlinskiy/skyrim-mod-translator) · [Fallout 3](https://github.com/VadimGlinskiy/fallout3-mod-translator) · [Fallout 4](https://github.com/VadimGlinskiy/fallout4-mod-translator) · [Apache 2.0](LICENSE)
+
+## Обновление перевода при выходе новой версии мода
+
+Если у мода вышла новая версия `Mod_v2.xml`, а старый перевод хранится в `work\v1`, **не возобновляйте** старую папку — используйте отдельные команды обновления. Старая папка `work\v1` и оба исходных XML остаются неизменными; отдельная установка QA не требуется.
+
+```powershell
+# 1. Предварительный просмотр без создания новой папки (read-only JSON-отчёт)
+python eet_tool.py update-preview "Mod_v2.xml" --previous-work "work\v1"
+
+# 2. Перенос проверенных совпадений в НОВУЮ рабочую папку (при обрыве можно повторить ту же команду)
+python eet_tool.py update "Mod_v2.xml" --previous-work "work\v1" --work "work\v2"
+
+# 3. Дальше — обычный цикл перевода только оставшихся/изменённых строк и сборка в новый XML
+python eet_tool.py progress --work "work\v2" --json
+python eet_tool.py next-task --work "work\v2" --pack-scenes --inline auto
+python eet_tool.py apply "Mod_v2.xml" --work "work\v2" --output "Mod_v2_ru.xml"
+```
+
+- **Возобновление той же версии** (`work\v1` для `Mod_v1.xml`): `progress --work "work\v1" --json` -> `next-task`.
+- **Обновление на новую версию** (`Mod_v2.xml`): `update-preview` -> `update --previous-work "work\v1" --work "work\v2"`.
+- Конфликты (когда в `Mod_v2.xml` уже есть отличающийся перевод) и отклонённые проверкой строки сохраняются в `work\v2\update_conflicts.json` и не затирают существующий перевод.
+
+Пример запроса агенту:
+
+> Обнови перевод для `Mod_v2.xml` из старой папки `work\v1` в новую `work\v2`: сначала запусти `update-preview`, покажи счётчики, затем выполни `update` и допереведи только оставшиеся строки.
