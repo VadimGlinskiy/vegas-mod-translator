@@ -3780,6 +3780,12 @@ def cmd_update(args):
 
 
 def main():
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, 'reconfigure'):
+            try:
+                _stream.reconfigure(encoding='utf-8', errors='replace')
+            except (OSError, ValueError):
+                pass
     p = argparse.ArgumentParser(
         description=f'Token-efficient {GAME_TITLE} mod translation toolkit (EET4 XML)',
         epilog='Exit codes for estimate/translate/progress and safe apply: 0 success, 2 arguments/config, '
