@@ -196,4 +196,6 @@ python eet_tool.py apply "Mod_v2.xml" --work "work\v2" --output "work\v2\Mod_v2_
 
 ---
 
+**Другие игры:**
+
 [Oblivion](https://github.com/VadimGlinskiy/oblivion-mod-translator) · [Morrowind](https://github.com/VadimGlinskiy/morrowind-mod-translator) · [Skyrim](https://github.com/VadimGlinskiy/skyrim-mod-translator) · [Fallout 3](https://github.com/VadimGlinskiy/fallout3-mod-translator) · [Fallout 4](https://github.com/VadimGlinskiy/fallout4-mod-translator) · [Apache 2.0](LICENSE)
