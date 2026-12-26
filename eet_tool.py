@@ -3921,7 +3921,7 @@ def main():
     p7 = sub.add_parser('apply')
     p7.add_argument('mod_xml')
     p7.add_argument('--work', required=True)
-    p7.add_argument('--status', type=int, default=50, help='EET4 STATUS for translated lines; 99 is prohibited (default 50 = under review)')
+    p7.add_argument('--status', type=int, default=50, help='EET4 STATUS for translated lines; 99 is prohibited (default 50 = special status)')
     p7.add_argument('--force', action='store_true')
     p7.add_argument('--output', default=None, help='write a new verified XML without overwriting the source')
     p7.add_argument('--in-place', action='store_true', help='explicitly overwrite the source XML in place')
