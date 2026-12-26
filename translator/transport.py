@@ -9,6 +9,7 @@ from typing import Any
 # - HTML tags (<FONT ...>, <BR>, <IMG ...>, <DIV ...>, </...>)
 # - Percent escape (%%) before printf-style format specifiers (%s, %d, %.0f, %+2.1f, etc.)
 # - Named Oblivion/EET4 placeholders (%PCName, %PCRank, etc.)
+_CLOSE_TAG_RE = re.compile(r'</([A-Za-z][A-Za-z0-9:_-]*)\s*>')
 _PROTECTED_PATTERNS = re.compile(
     r'(?P<tag>(?i:'
     r'</[A-Za-z][A-Za-z0-9:_-]*\s*>'
@@ -61,7 +62,21 @@ def protect_text(text: str) -> tuple[str, list[dict[str, str]]]:
         markers.append({'token': token, 'kind': kind, 'original': raw})
         return token
 
-    masked = _PROTECTED_PATTERNS.sub(_replace, text)
+    paired_names = {m.group(1).lower() for m in _CLOSE_TAG_RE.finditer(text)}
+    if paired_names:
+        paired_alt = '|'.join(re.escape(n) for n in sorted(paired_names, key=len, reverse=True))
+        pattern = re.compile(
+            f'(?P<paired>(?i:<(?:{paired_alt})\\s*>))|{_PROTECTED_PATTERNS.pattern}'
+        )
+        def _replace_any(match: re.Match[str]) -> str:
+            raw = match.group(0)
+            kind = 'T' if (match.group('paired') is not None or match.group('tag') is not None) else 'P'
+            token = f'{left}{kind}{len(markers)}{right}'
+            markers.append({'token': token, 'kind': kind, 'original': raw})
+            return token
+        masked = pattern.sub(_replace_any, text)
+    else:
+        masked = _PROTECTED_PATTERNS.sub(_replace, text)
     return masked, markers
 
 

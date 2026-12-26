@@ -52,5 +52,15 @@ class TestTransportTagMasking(unittest.TestCase):
         self.assertEqual(restored, s)
 
 
+    def test_paired_plugin_xml_tags_both_masked(self) -> None:
+        s = '<CSEBlock><CSECaretPos>hello</CSECaretPos></CSEBlock>'
+        masked, markers = protect_text(s)
+        self.assertEqual(len(markers), 4)
+        self.assertNotIn('<CSEBlock>', masked)
+        self.assertNotIn('</CSEBlock>', masked)
+        restored, errs = restore_text(masked, markers, s)
+        self.assertEqual(errs, [])
+        self.assertEqual(restored, s)
+
 if __name__ == '__main__':
     unittest.main()
