@@ -3425,6 +3425,11 @@ def cmd_apply(args):
     mod_path = Path(args.mod_xml)
     output_arg = getattr(args, 'output', None)
     output_path = Path(output_arg) if output_arg else None
+    in_place = bool(getattr(args, 'in_place', False))
+    if output_path is not None and in_place:
+        _modern_fail(2, 'ARGUMENT ERROR: cannot combine --output and --in-place.')
+    if output_path is None and not in_place:
+        _modern_fail(2, 'ARGUMENT ERROR: apply requires --output PATH (or explicit --in-place to overwrite the source XML).')
     if output_path is not None:
         if args.force:
             sys.exit('ABORTED: --force cannot be used with --output in safe assembly mode.')
@@ -3919,6 +3924,7 @@ def main():
     p7.add_argument('--status', type=int, default=50, help='EET4 STATUS for translated lines; 99 is prohibited (default 50 = under review)')
     p7.add_argument('--force', action='store_true')
     p7.add_argument('--output', default=None, help='write a new verified XML without overwriting the source')
+    p7.add_argument('--in-place', action='store_true', help='explicitly overwrite the source XML in place')
 
     args = p.parse_args()
     handlers = {
@@ -3944,7 +3950,7 @@ def main():
         'audit': cmd_audit,
         'apply': cmd_apply,
     }
-    modern = args.cmd in ('estimate', 'translate', 'progress', 'next-task', 'submit-task', 'export-review', 'import-review', 'blind-sample', 'blind-score', 'update-preview', 'update') or (args.cmd == 'apply' and bool(args.output))
+    modern = args.cmd in ('estimate', 'translate', 'progress', 'next-task', 'submit-task', 'export-review', 'import-review', 'blind-sample', 'blind-score', 'update-preview', 'update') or args.cmd == 'apply'
     try:
         handlers[args.cmd](args)
     except SystemExit as ex:
