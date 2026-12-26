@@ -14,7 +14,7 @@
 
 > Прочитай SKILL.md и переведи мод для Fallout: New Vegas на русский.<br>
 > Исходник — `D:\Mods\MyMod.xml`. Рабочая папка — `work\MyMod`.<br>
-> Сохрани перевод в `D:\Mods\MyMod_ru.xml` через `apply --output`. Исходник оставь без изменений.
+> Итоговый `MyMod_ru.xml` сохрани в ту же рабочую папку через `apply --output`. Исходник оставь без изменений.
 
 Импортируйте `MyMod_ru.xml` в ESP-ESM Translator. Новые переводы получают статус `50` («На проверке»). Перед сохранением мода просмотрите спорные строки.
 
@@ -88,7 +88,7 @@ python eet_tool.py progress --work "work\MyMod"
 python eet_tool.py audit "D:\Mods\MyMod.xml" --work "work\MyMod" --report "work\MyMod\audit_report.json"
 
 # Собрать перевод в новый файл
-python eet_tool.py apply "D:\Mods\MyMod.xml" --work "work\MyMod" --output "D:\Mods\MyMod_ru.xml"
+python eet_tool.py apply "D:\Mods\MyMod.xml" --work "work\MyMod" --output "work\MyMod\MyMod_ru.xml"
 ```
 
 **Указывайте `--output` с новым именем файла.** Без этого параметра `apply` может перезаписать исходный XML.
@@ -151,7 +151,7 @@ python eet_tool.py update "Mod_v2.xml" --previous-work "work\v1" --work "work\v2
 # 3. Дальше — обычный цикл перевода только оставшихся/изменённых строк и сборка в новый XML
 python eet_tool.py progress --work "work\v2" --json
 python eet_tool.py next-task --work "work\v2" --pack-scenes --inline auto
-python eet_tool.py apply "Mod_v2.xml" --work "work\v2" --output "Mod_v2_ru.xml"
+python eet_tool.py apply "Mod_v2.xml" --work "work\v2" --output "work\v2\Mod_v2_ru.xml"
 ```
 
 - **Возобновление той же версии** (`work\v1` для `Mod_v1.xml`): `progress --work "work\v1" --json` -> `next-task`.

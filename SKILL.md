@@ -25,7 +25,7 @@ python $TOOL next-task --work "<work>" --pack-scenes --inline auto
 python $TOOL submit-task --work "<work>" --task-id "<task_id>" --response "<work>\state\answers\<task_id>.json" --next --inline auto
 
 # 4. Safe assembly to a new XML copy (never overwrites source XML, STATUS=50, never 99)
-python $TOOL apply "<mod.xml>" --work "<work>" --output "<mod.ru.xml>"
+python $TOOL apply "<mod.xml>" --work "<work>" --output "<work>\<mod_ru.xml>"
 ```
 
 | What you see | Next step |
@@ -35,7 +35,7 @@ python $TOOL apply "<mod.xml>" --work "<work>" --output "<mod.ru.xml>"
 | `warnings` in `submit-task` output | Review `gender` / `dialogue_vy` counts; keep player gender neutral and singular player on «ты». |
 | `state == "review"` or `"blocked"` | Show `stop_reason` and report path, then stop without polling. |
 | Large mod (5 000+ lines) + client supports subagents (optional) | Run parallel workers via `--worker w1` / `--worker w2` (and optional `--chunk dial_01`) on `next-task` & `submit-task --next`. SQLite leases disjoint batches and blocks dependent stages until `entity` finishes so `GLOSSARY.md` is ready. If your client has no subagents, ignore `--worker` and use the default single-agent loop. |
-| `next_action.action == "apply-output"` | Run `apply --output "<mod.ru.xml>"`. Report completion ONLY after exit code `0`. |
+| `next_action.action == "apply-output"` | Run `apply --output "<work>\<mod_ru.xml>"`. Report completion ONLY after exit code `0`. |
 | `next_action.action == "done"` | Output copy is already assembled and current — stop immediately. |
 
 ### Executor selection (`EET_TRANSLATOR_MODE`)
